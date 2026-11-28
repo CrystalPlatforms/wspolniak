@@ -8,9 +8,8 @@ import { PostWhoReacted } from "./post-who-reacted";
 
 /**
  * Założenia (rewizja HITL #161): przycisk „Kto zareagował" w nagłówku posta,
- * obok „Dodaj do Biblioteki", wymiarów przycisku PostActions (3 kropki):
- * size-12 mobile / size-16 desktop, ikona size-6/size-8. Klik otwiera dialog
- * wszystkich typów pogrupowanych (emoji + imiona), lista pobierana przy otwarciu.
+ * obok „Dodaj do Biblioteki". Klik otwiera dialog wszystkich typów pogrupowanych
+ * (emoji + imiona), lista pobierana dopiero przy otwarciu.
  */
 
 const POST_TARGET: ReactionTarget = { kind: "post", postId: "post-1" };
@@ -29,28 +28,26 @@ function createWrapper() {
 }
 
 function stubUsers(users: ReactionUserDTO[]) {
-	vi.stubGlobal(
-		"fetch",
-		vi.fn().mockImplementation((url: string) =>
-			Promise.resolve({
-				ok: true,
-				json: () =>
-					Promise.resolve({
-						data: url.includes("/reactions/users") ? users : [],
-					}),
-			}),
-		),
+	const fetchMock = vi.fn().mockImplementation((url: string) =>
+		Promise.resolve({
+			ok: true,
+			json: () =>
+				Promise.resolve({
+					data: url.includes("/reactions/users") ? users : [],
+				}),
+		}),
 	);
+	vi.stubGlobal("fetch", fetchMock);
+	return fetchMock;
 }
 
 describe("PostWhoReacted", () => {
-	it("renders a header button the same size as the PostActions (3-dot) button", () => {
-		stubUsers([]);
+	it("nie pobiera listy reakcji przed kliknięciem (fetch dopiero przy otwarciu)", () => {
+		const fetchMock = stubUsers([]);
 		render(<PostWhoReacted target={POST_TARGET} />, { wrapper: createWrapper() });
 
-		const button = screen.getByRole("button", { name: "Kto zareagował" });
-		expect(button.classList.contains("size-12")).toBe(true);
-		expect(button.classList.contains("sm:size-16")).toBe(true);
+		expect(screen.getByRole("button", { name: "Kto zareagował" })).toBeTruthy();
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("opens the grouped dialog with emoji sections and names", async () => {

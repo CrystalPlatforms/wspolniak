@@ -2,6 +2,7 @@
 
 import { IconPlus, IconX } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
+import type { z } from "zod";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -33,8 +34,8 @@ const MIN_OPTIONS = 2;
 /**
  * Dialog ankiety (#241, reviza usera: zamiast rozwijanej sekcji): pytanie +
  * 2-6 opcji. Edycja w dialogu działa na kopii szkicu — "Anuluj" odrzuca zmiany,
- * "Zapisz ankietę" waliduje schematem wysyłki (to samo źródło prawdy co serwer)
- * i dopiero wtedy domyka dialog.
+ * "Zapisz ankietę" waliduje przez `validatePollDraft` (to samo źródło prawdy co
+ * serwer i co wysyłka formularza) i dopiero wtedy domyka dialog.
  */
 export function ComposerPollDialog({ open, onOpenChange, value, onSave }: ComposerPollDialogProps) {
 	const [question, setQuestion] = useState("");
@@ -65,19 +66,12 @@ export function ComposerPollDialog({ open, onOpenChange, value, onSave }: Compos
 	}
 
 	function handleSave() {
-		const parsed = postPollSchema.safeParse({ question, options });
-		if (!parsed.success) {
-			const issue = parsed.error.issues[0];
-			const path = issue?.path ?? [];
-			// Płaski schemat: błąd opcji ma ścieżkę ["options", <index>].
-			if (path[0] === "options" && typeof path[1] === "number") {
-				setError(`Opcja ${path[1] + 1}: ${issue?.message ?? "niepoprawna opcja"}`);
-			} else {
-				setError(issue?.message ?? "Uzupełnij ankietę");
-			}
+		const result = validatePollDraft({ question, options });
+		if (!result.ok) {
+			setError(result.error);
 			return;
 		}
-		onSave(parsed.data);
+		onSave(result.poll);
 		onOpenChange(false);
 	}
 
@@ -161,18 +155,37 @@ export function ComposerPollDialog({ open, onOpenChange, value, onSave }: Compos
 	);
 }
 
-/** Walidacja szkicu schematem wysyłki; zwraca komunikat albo null (do testów i submitu). */
-export function pollDraftError(draft: PollDraft): string | null {
-	const parsed = postPollSchema.safeParse({
-		question: draft.question,
-		options: draft.options,
-	});
-	if (parsed.success) return null;
-	const issue = parsed.error.issues[0];
+/** Komunikat z pierwszego problemu walidacji; błąd opcji wskazuje jej numer (ścieżka ["options", <index>]). */
+function pollIssueMessage(error: z.ZodError): string {
+	const issue = error.issues[0];
 	const path = issue?.path ?? [];
-	// Płaski schemat: błąd opcji ma ścieżkę ["options", <index>].
 	if (path[0] === "options" && typeof path[1] === "number") {
 		return `Opcja ${path[1] + 1}: ${issue?.message ?? "niepoprawna opcja"}`;
 	}
 	return issue?.message ?? "Uzupełnij ankietę przed publikacją";
+}
+
+type PollValidation = { ok: true; poll: PollDraft } | { ok: false; error: string };
+
+/** Walidacja schematem wysyłki: poprawny payload (obcięty) albo komunikat — dla dialogu i wysyłki. */
+function validatePollDraft(draft: PollDraft): PollValidation {
+	const parsed = postPollSchema.safeParse({ question: draft.question, options: draft.options });
+	if (parsed.success) return { ok: true, poll: parsed.data };
+	return { ok: false, error: pollIssueMessage(parsed.error) };
+}
+
+/** Szkic do wysyłki: bez szkicu brak ankiety; `error` zamiast ankiety, gdy nie przechodzi walidacji. */
+export function resolvePollDraft(draft: PollDraft | null): {
+	poll: PollDraft | null;
+	error: string | null;
+} {
+	if (!draft) return { poll: null, error: null };
+	const result = validatePollDraft(draft);
+	return result.ok ? { poll: result.poll, error: null } : { poll: null, error: result.error };
+}
+
+/** Walidacja szkicu schematem wysyłki; zwraca komunikat albo null. */
+export function pollDraftError(draft: PollDraft): string | null {
+	const result = validatePollDraft(draft);
+	return result.ok ? null : result.error;
 }

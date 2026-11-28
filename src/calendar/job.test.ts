@@ -16,7 +16,7 @@ vi.mock("@/core/notify", () => ({
 }));
 
 import { notifyNewPost } from "@/core/notify";
-import type { CalendarEvent, CalendarReminderLog } from "@/db/calendar";
+import type { CalendarEvent } from "@/db/calendar";
 import { claimReminder, findEventsByDayMonth } from "@/db/calendar";
 import type { User } from "@/db/identity";
 import { getActiveAdmin } from "@/db/identity";
@@ -58,7 +58,9 @@ function event(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
 	};
 }
 
-function claimed(overrides: Partial<CalendarReminderLog> = {}): CalendarReminderLog {
+type ClaimedReminder = NonNullable<Awaited<ReturnType<typeof claimReminder>>>;
+
+function claimed(overrides: Partial<ClaimedReminder> = {}): ClaimedReminder {
 	return {
 		id: "rem-1",
 		eventId: "evt-1",

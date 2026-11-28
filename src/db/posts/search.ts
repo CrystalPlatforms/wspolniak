@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { and, asc, desc, eq, ilike, isNull, or, type SQLWrapper, sql } from "drizzle-orm";
 import { users } from "@/db/identity/table";
-import { rankSearchResults, tokenizeSearchQuery } from "@/db/search";
 import { getDb } from "@/db/setup";
+import { rankSearchResults, tokenizeSearchQuery } from "@/lib/search";
 import type { PostLocationPayload, PostPollPayload } from "./schema";
 import { postImages, posts } from "./table";
 
@@ -27,7 +27,7 @@ function dateIntent(query: string): { wantsOldest: boolean; wantsNewest: boolean
 }
 
 /**
- * Tokeny zapytania pochodzą ze wspólnych helperów (@/db/search) — ta sama
+ * Tokeny zapytania pochodzą ze wspólnych helperów (@/lib/search) — ta sama
  * tokenizacja dla postów, komentarzy i albumów.
  */
 
@@ -134,7 +134,7 @@ function aggregateSearchRows(rows: SearchRow[]): SearchMatch[] {
 }
 
 /**
- * Ranking po wspólnych helperach (@/db/search): liczba unikalnych tokenów
+ * Ranking po wspólnych helperach (@/lib/search): liczba unikalnych tokenów
  * trafionych w opis, autora, pytanie ankiety albo etykietę lokalizacji,
  * remisy rozstrzyga nowsza data. Bez tego post dopasowany WYŁĄCZNIE pytaniem
  * ankiety miałby score 0 i wypadł z wyników mimo ILIKE-a w SQL.

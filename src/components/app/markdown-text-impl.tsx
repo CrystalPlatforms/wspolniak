@@ -2,7 +2,7 @@
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
-import { highlightMentions } from "./mentions-text";
+import { highlightMentions, MENTION_CLASS } from "./mentions-text";
 
 /**
  * Post-only Markdown renderer (deep module).
@@ -25,8 +25,6 @@ type HastNode = {
 	properties?: { className?: string[] };
 	children?: HastNode[];
 };
-
-const MENTION_CLASS = ["font-medium", "text-primary"] as const;
 
 /**
  * Split a text value into text + styled mention spans, reusing the shared

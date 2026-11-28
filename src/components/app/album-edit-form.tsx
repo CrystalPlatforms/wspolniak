@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader } from "@/components/ui/loader";
 import { Skeleton } from "@/components/ui/skeleton";
+import { MAX_ALBUM_TITLE_LENGTH } from "@/db/albums/schema";
 import { getImageUrl } from "@/images/client";
 import { uploadImages } from "@/images/upload";
 
@@ -205,7 +206,7 @@ export function AlbumEditForm({ albumId, onSaved, onDeleted, backButton }: Album
 					value={title}
 					onChange={(e) => setTitle(e.target.value)}
 					placeholder="np. Wakacje 2026"
-					maxLength={100}
+					maxLength={MAX_ALBUM_TITLE_LENGTH}
 				/>
 			</div>
 

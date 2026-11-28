@@ -1,120 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { getTableColumns, getTableName } from "drizzle-orm";
+// @vitest-environment node
+import { sql } from "drizzle-orm";
+import { seedRow, setupTestDb, testDb } from "@/test/db";
 import { instanceConfig } from "./table";
 
-describe("instance_config table", () => {
-	const columns = getTableColumns(instanceConfig);
+setupTestDb();
 
-	it("is named 'instance_config'", () => {
-		expect(getTableName(instanceConfig)).toBe("instance_config");
+vi.mock("@/db/setup", async () => {
+	const { testDb } = await import("@/test/db");
+	return { getDb: () => testDb() };
+});
+
+describe("instance_config constraints", () => {
+	it("rejects a config row without the family name", async () => {
+		await expect(
+			testDb().execute(sql`insert into instance_config (id) values ('inst-1')`),
+		).rejects.toMatchObject({
+			cause: { code: "23502", column: "family_name" },
+		});
 	});
 
-	it("has all expected columns", () => {
-		expect(Object.keys(columns).sort()).toEqual(
-			[
-				"id",
-				"familyName",
-				"setupCompleted",
-				"shareCode",
-				"createdAt",
-				"maintenanceMode",
-				"maintenanceMessage",
-				"maintenanceSubtitle",
-				"maintenanceIcon",
-				"youtubeChannelId",
-				"youtubeChannelTitle",
-				"youtubeRefreshToken",
-				"youtubeConnectedAt",
-				"youtubeConnectedBy",
-			].sort(),
-		);
+	it("rejects a second config row with the same id", async () => {
+		await seedRow(instanceConfig, { id: "inst-1", familyName: "Kowalscy" });
+
+		await expect(
+			seedRow(instanceConfig, { id: "inst-1", familyName: "Inni" }),
+		).rejects.toMatchObject({
+			cause: { code: "23505", constraint: "instance_config_pkey" },
+		});
 	});
 
-	it("id is text primary key", () => {
-		expect(columns.id.dataType).toBe("string");
-		expect(columns.id.primary).toBe(true);
-	});
+	it("starts the instance as not set up, out of maintenance and timestamped", async () => {
+		const before = Date.now();
 
-	it("family_name is text not null", () => {
-		expect(columns.familyName.dataType).toBe("string");
-		expect(columns.familyName.notNull).toBe(true);
-	});
+		const row = await seedRow(instanceConfig, { id: "inst-1", familyName: "Kowalscy" });
 
-	it("setup_completed is boolean not null with default false", () => {
-		expect(columns.setupCompleted.dataType).toBe("boolean");
-		expect(columns.setupCompleted.notNull).toBe(true);
-		expect(columns.setupCompleted.hasDefault).toBe(true);
-	});
-
-	it("share_code is nullable text", () => {
-		expect(columns.shareCode.dataType).toBe("string");
-		expect(columns.shareCode.notNull).toBe(false);
-	});
-
-	it("maintenance_mode is boolean not null with default false", () => {
-		expect(columns.maintenanceMode.dataType).toBe("boolean");
-		expect(columns.maintenanceMode.notNull).toBe(true);
-		expect(columns.maintenanceMode.hasDefault).toBe(true);
-	});
-
-	it("maintenance_message is nullable text", () => {
-		expect(columns.maintenanceMessage.dataType).toBe("string");
-		expect(columns.maintenanceMessage.notNull).toBe(false);
-	});
-
-	it("maintenance_subtitle is nullable text", () => {
-		expect(columns.maintenanceSubtitle.dataType).toBe("string");
-		expect(columns.maintenanceSubtitle.notNull).toBe(false);
-	});
-
-	it("maintenance_icon is nullable text", () => {
-		expect(columns.maintenanceIcon.dataType).toBe("string");
-		expect(columns.maintenanceIcon.notNull).toBe(false);
-	});
-
-	// Video v2 (#194): flaga video zniknęła — wideo jest zawsze włączone.
-	it("has no videoEnabled column (removed in #194)", () => {
-		expect((columns as Record<string, unknown>).videoEnabled).toBeUndefined();
-	});
-
-	// #245 reviza: cały system On/Off usunięty — funkcje są zawsze włączone.
-	it("has no feature-flag columns (On/Off system removed)", () => {
-		const record = columns as Record<string, unknown>;
-		expect(record.markdownEnabled).toBeUndefined();
-		expect(record.libraryEnabled).toBeUndefined();
-		expect(record.albumsEnabled).toBeUndefined();
-		expect(record.chatEnabled).toBeUndefined();
-		expect(record.aiEnabled).toBeUndefined();
-	});
-
-	it("created_at is timestamp not null with default", () => {
-		expect(columns.createdAt.dataType).toBe("date");
-		expect(columns.createdAt.notNull).toBe(true);
-		expect(columns.createdAt.hasDefault).toBe(true);
-	});
-
-	it("youtube_channel_id is nullable text", () => {
-		expect(columns.youtubeChannelId.dataType).toBe("string");
-		expect(columns.youtubeChannelId.notNull).toBe(false);
-	});
-
-	it("youtube_channel_title is nullable text", () => {
-		expect(columns.youtubeChannelTitle.dataType).toBe("string");
-		expect(columns.youtubeChannelTitle.notNull).toBe(false);
-	});
-
-	it("youtube_refresh_token is nullable text (encrypted blob)", () => {
-		expect(columns.youtubeRefreshToken.dataType).toBe("string");
-		expect(columns.youtubeRefreshToken.notNull).toBe(false);
-	});
-
-	it("youtube_connected_at is nullable timestamp", () => {
-		expect(columns.youtubeConnectedAt.dataType).toBe("date");
-		expect(columns.youtubeConnectedAt.notNull).toBe(false);
-	});
-
-	it("youtube_connected_by is nullable text", () => {
-		expect(columns.youtubeConnectedBy.dataType).toBe("string");
-		expect(columns.youtubeConnectedBy.notNull).toBe(false);
+		expect(row.setupCompleted).toBe(false);
+		expect(row.maintenanceMode).toBe(false);
+		expect(row.shareCode).toBeNull();
+		expect(row.youtubeChannelId).toBeNull();
+		expect(row.createdAt.getTime()).toBeGreaterThanOrEqual(before);
 	});
 });

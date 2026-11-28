@@ -1,98 +1,130 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-
-/**
- * Założenia kodowane przez te testy:
- * - searchComments(query, limit) → CommentMatch[]:
- *   { id, postId, body, authorName, createdAt } — tylko metadane, bez bajtów.
- * - Tokenizacja wspólna (@/db/search), bez intencji daty (to feature postów):
- *   trafienia w treści komentarza LUB nazwie autora.
- * - Kandydaci: nieusunięte komentarze nieusuniętych postów (deletedAt null),
- *   ILIKE po body LUB nazwie autora, bez LIMIT (pełne archiwum); ranking po
- *   trafieniach (remis → nowszy). Brak tokenów → pusty wynik.
- * - Świadomie NIE testowane: wykonanie SQL — getDb mockowane na granicy, warunki
- *   join/where sprawdzone jako tekst skompilowany PgDialect.
- */
-
-vi.mock("@/db/setup", () => ({
-	getDb: vi.fn(),
-}));
-
-import type { SQL } from "drizzle-orm";
-import { PgDialect } from "drizzle-orm/pg-core";
-import { users } from "@/db/identity/table";
-import { posts } from "@/db/posts/table";
-import { getDb } from "@/db/setup";
+// @vitest-environment node
+import { seedPost, seedRow, seedUser, setupTestDb } from "@/test/db";
 import { searchComments } from "./search";
+import { comments } from "./table";
 
-const mockGetDb = vi.mocked(getDb);
+setupTestDb();
 
-const dialect = new PgDialect();
+vi.mock("@/db/setup", async () => {
+	const { testDb } = await import("@/test/db");
+	return { getDb: () => testDb() };
+});
 
-function sqlText(fragment: SQL): string {
-	return dialect.sqlToQuery(fragment).sql;
+const DAY = 86_400_000;
+const BASE = new Date("2026-09-01T12:00:00Z");
+
+/** Komentarz pod własnym postem własnego autora — niezależny od innych fixture'ów. */
+async function seedComment(input: {
+	body: string;
+	authorName?: string | null;
+	createdAt?: Date;
+	deletedAt?: Date | null;
+	postDeletedAt?: Date | null;
+}) {
+	const { createdAt = BASE, postDeletedAt = null } = input;
+	const authorName = input.authorName ?? "Anonim";
+	const authorId = input.authorName === null ? "u-gone" : (await seedUser({ name: authorName })).id;
+	const postAuthor = await seedUser();
+	const { post } = await seedPost({ authorId: postAuthor.id, deletedAt: postDeletedAt });
+	const comment = await seedRow(comments, {
+		id: crypto.randomUUID(),
+		postId: post.id,
+		authorId,
+		body: input.body,
+		deletedAt: input.deletedAt ?? null,
+		createdAt,
+		updatedAt: createdAt,
+	});
+	return { comment, post, authorName };
+}
+
+function ids(result: { id: string }[]) {
+	return result.map((comment) => comment.id);
 }
 
 describe("searchComments", () => {
-	const DAY = 86_400_000;
-	const BASE = new Date("2026-09-01T12:00:00Z");
+	it("ranks comments by the number of tokens hit in the body or the author name", async () => {
+		const both = await seedComment({
+			body: "Piękny zachód słońca",
+			authorName: "Mama",
+			createdAt: new Date(BASE.getTime() - DAY),
+		});
+		const one = await seedComment({ body: "Zachód w górach", authorName: "Tata", createdAt: BASE });
+		await seedComment({ body: "Kolacja u babci", authorName: "Babcia" });
 
-	/** Łańcuch select→from→innerJoin(×2)→where→rows (bez LIMIT — pełne archiwum). */
-	function mockSearchRows(rows: unknown[]) {
-		const mockOrderBy = vi.fn().mockResolvedValue(rows);
-		const mockWhere = vi.fn().mockReturnValue({ orderBy: mockOrderBy });
-		const mockInnerJoin = vi.fn();
-		mockInnerJoin.mockReturnValue({ innerJoin: mockInnerJoin, where: mockWhere });
-		const mockFrom = vi.fn().mockReturnValue({ innerJoin: mockInnerJoin });
-		const mockSelect = vi.fn().mockReturnValue({ from: mockFrom });
-		mockGetDb.mockReturnValue({ select: mockSelect } as never);
-		return { mockInnerJoin, mockSelect, mockWhere };
-	}
-
-	function row(id: string, postId: string, body: string, authorName: string, createdAt: Date) {
-		return { id, postId, body, authorName, createdAt };
-	}
-
-	it("rankuje po trafieniach w treści lub autorze (remis: nowszy wygrywa)", async () => {
-		mockSearchRows([
-			row("k1", "p1", "Piękny zachód słońca", "Mama", new Date(BASE.getTime() - DAY)),
-			row("k2", "p2", "Zachód w górach", "Tata", BASE),
-		]);
 		const result = await searchComments("zachód słońca", 8);
-		// k1 trafia 2× (zacho + słońc), k2 raz — kolejność: k1, k2.
-		expect(result.map((comment) => comment.id)).toEqual(["k1", "k2"]);
+
+		expect(ids(result)).toEqual([both.comment.id, one.comment.id]);
 	});
 
-	it("zwraca metadane (id, postId, body, autor, data) bez nadmiaru", async () => {
-		mockSearchRows([row("k1", "p1", "Piękny zachód", "Mama", BASE)]);
+	it("resolves a tie by the newer comment", async () => {
+		const older = await seedComment({
+			body: "Piękny zachód",
+			authorName: "Mama",
+			createdAt: new Date(BASE.getTime() - 2 * DAY),
+		});
+		const newer = await seedComment({
+			body: "Zachód nad morzem",
+			authorName: "Tata",
+			createdAt: new Date(BASE.getTime() - DAY),
+		});
+
 		const result = await searchComments("zachód", 8);
+
+		expect(ids(result)).toEqual([newer.comment.id, older.comment.id]);
+	});
+
+	it("finds a comment by the author's name and returns only its metadata with the post id", async () => {
+		const mamas = await seedComment({ body: "Nic o temacie", authorName: "Mama" });
+		await seedComment({ body: "Też nic", authorName: "Tata" });
+
+		const result = await searchComments("mama", 8);
+
 		expect(result).toEqual([
-			{ id: "k1", postId: "p1", body: "Piękny zachód", authorName: "Mama", createdAt: BASE },
+			{
+				id: mamas.comment.id,
+				postId: mamas.post.id,
+				body: "Nic o temacie",
+				authorName: "Mama",
+				createdAt: BASE,
+			},
 		]);
 	});
 
-	it("zapytanie bez tokenów → pusty wynik", async () => {
-		mockSearchRows([]);
-		const result = await searchComments("!!! ...", 8);
-		expect(result).toEqual([]);
+	it("leaves soft-deleted comments out", async () => {
+		await seedComment({ body: "Zachód słońca", deletedAt: new Date() });
+
+		expect(await searchComments("zachód", 8)).toEqual([]);
 	});
 
-	it("szuka tylko w komentarzach nieusuniętych postów — join posts i deletedAt is null", async () => {
-		const { mockInnerJoin, mockSelect, mockWhere } = mockSearchRows([]);
+	it("leaves comments of soft-deleted posts out — the result links to the post", async () => {
+		const deletedPost = await seedComment({ body: "Zachód słońca", postDeletedAt: new Date() });
+		const live = await seedComment({ body: "Zachód w górach" });
 
-		await searchComments("zachód", 8);
+		const result = await searchComments("zachód", 8);
 
-		// Jawnie wybrane kolumny komentarza + nazwa autora — join posta nie dokleja swoich.
-		expect(Object.keys(mockSelect.mock.calls[0]?.[0] ?? {}).sort()).toEqual([
-			"authorName",
-			"body",
-			"createdAt",
-			"id",
-			"postId",
-		]);
-		expect(mockInnerJoin.mock.calls.map((call) => call[0])).toEqual([users, posts]);
-		expect(sqlText(mockInnerJoin.mock.calls[1]?.[1])).toBe('"comments"."post_id" = "posts"."id"');
-		const whereSql = sqlText(mockWhere.mock.calls[0]?.[0]);
-		expect(whereSql).toContain('"comments"."deleted_at" is null');
-		expect(whereSql).toContain('"posts"."deleted_at" is null');
+		expect(ids(result)).toEqual([live.comment.id]);
+		expect(deletedPost.post.deletedAt).toBeInstanceOf(Date);
+	});
+
+	it("keeps the result within the limit", async () => {
+		const first = await seedComment({ body: "Zachód słońca", createdAt: BASE });
+		const second = await seedComment({
+			body: "Zachód w górach",
+			createdAt: new Date(BASE.getTime() - DAY),
+		});
+		await seedComment({ body: "Zachód nad morzem", createdAt: new Date(BASE.getTime() - 2 * DAY) });
+
+		const result = await searchComments("zachód", 2);
+
+		expect(ids(result)).toEqual([first.comment.id, second.comment.id]);
+	});
+
+	it("returns an empty list for a query without tokens or a non-positive limit", async () => {
+		await seedComment({ body: "Zachód słońca" });
+
+		expect(await searchComments("!!! ...", 8)).toEqual([]);
+		expect(await searchComments("zachód", 0)).toEqual([]);
 	});
 });

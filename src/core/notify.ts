@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { buildPushPayload, fanOutPush, type PushPayload, type SubscriptionInfo } from "@/core/push";
 import { createSendWebPushFromEnv } from "@/core/web-push";
-import { type DeliveryTriggerKind, recordDelivery } from "@/db/push-delivery-events/queries";
+import { type DeliveryTriggerKind, recordDelivery } from "@/db/push-delivery-events";
 import {
 	deleteSubscriptionByEndpoint,
 	getActiveSubscriptions,
 	getSubscriptionsByUserId,
-} from "@/db/push-subscriptions/queries";
+} from "@/db/push-subscriptions";
 
 interface NewPostPush {
 	postId: string;

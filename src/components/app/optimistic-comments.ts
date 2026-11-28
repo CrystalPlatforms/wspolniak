@@ -38,7 +38,7 @@ export function optimisticCommentMutation(
 
 			return { previousComments };
 		},
-		onError: (_error: Error, _body: string, context: OptimisticContext | undefined) => {
+		onError: (_error: Error, context: OptimisticContext | undefined) => {
 			if (context?.previousComments) {
 				queryClient.setQueryData(queryKey, context.previousComments);
 			}

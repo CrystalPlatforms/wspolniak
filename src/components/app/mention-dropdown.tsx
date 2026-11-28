@@ -1,39 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { type CSSProperties, useEffect, useRef, useState } from "react";
-import { fetchMembers } from "@/api/users";
-import type { MemberOption } from "@/db/identity/queries";
+import { useQuery } from "@tanstack/react-query";
+import { type CSSProperties, useEffect, useMemo, useRef } from "react";
+import { fetchMembers, memberKeys } from "@/api/users";
+import type { MemberOption } from "@/db/identity";
 
 export type { MemberOption };
 
 /**
- * Pobiera członków instancji pod aktywny query mentionów (ciąg po `@`).
- * null = brak aktywnego mentionu → pusta lista bez zapytania. Współdzielone
- * przez pola posta i komentarza (MentionInput).
+ * Członkowie instancji — jedno pobranie na sesję (cache TanStack Query, bez
+ * odświeżania), współdzielone przez dropdown komentarza i edytor opisu.
+ * Błąd pobrania = pusta lista.
  */
+export function useMembers(): MemberOption[] {
+	const { data } = useQuery({
+		queryKey: memberKeys.all,
+		queryFn: () => fetchMembers(),
+		staleTime: Infinity,
+	});
+	return data ?? [];
+}
+
+/** null = brak aktywnego mentionu → pusta lista. */
 export function useMentionUsers(query: string | null): MemberOption[] {
-	const [users, setUsers] = useState<MemberOption[]>([]);
-
-	useEffect(() => {
-		if (query === null) {
-			setUsers([]);
-			return;
-		}
-		let cancelled = false;
-		const load = async () => {
-			try {
-				const data = await fetchMembers(query);
-				if (!cancelled) setUsers(data);
-			} catch {
-				if (!cancelled) setUsers([]);
-			}
-		};
-		void load();
-		return () => {
-			cancelled = true;
-		};
-	}, [query]);
-
-	return users;
+	const members = useMembers();
+	return useMemo(
+		() =>
+			query === null
+				? []
+				: members.filter((m) => m.name.toLowerCase().includes(query.toLowerCase())),
+		[members, query],
+	);
 }
 
 export interface MentionDropdownProps {

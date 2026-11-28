@@ -22,24 +22,26 @@ export const shareLoginSchema = shareVerifySchema.extend({
 	memberId: z.string().optional(),
 });
 
-const maintenanceText = (max: number, message: string) =>
+export const MAINTENANCE_MESSAGE_MAX_LENGTH = 200;
+export const MAINTENANCE_SUBTITLE_MAX_LENGTH = 100;
+const MAINTENANCE_ICON_MAX_LENGTH = 50;
+
+const maintenanceText = (label: string, max: number) =>
 	z
 		.string()
 		.trim()
-		.max(max, message)
+		.max(max, `${label} max ${max} characters`)
 		.transform((value) => value || undefined)
 		.optional();
 
 // Kontrakt formularza admina: pusty tekst i nieboolowskie `enabled` to „bez zmian”, nie błąd.
 export const maintenanceUpdateSchema = z.object({
 	enabled: z.boolean().optional().catch(undefined),
-	message: maintenanceText(200, "Message max 200 characters"),
-	subtitle: maintenanceText(100, "Subtitle max 100 characters"),
-	icon: maintenanceText(50, "Icon max 50 characters"),
+	message: maintenanceText("Message", MAINTENANCE_MESSAGE_MAX_LENGTH),
+	subtitle: maintenanceText("Subtitle", MAINTENANCE_SUBTITLE_MAX_LENGTH),
+	icon: maintenanceText("Icon", MAINTENANCE_ICON_MAX_LENGTH),
 });
 
 export type MaintenanceUpdate = z.infer<typeof maintenanceUpdateSchema>;
 
-export type ShareCodeRequest = z.infer<typeof shareCodeSchema>;
 export type ShareLoginRequest = z.infer<typeof shareLoginSchema>;
-export type ShareVerifyRequest = z.infer<typeof shareVerifySchema>;

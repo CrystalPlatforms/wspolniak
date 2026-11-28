@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import {
-	createSessionCookie,
-	SESSION_TTL_SECONDS,
-	sessionCookieOptions,
-	verifySessionCookie,
-} from "./session";
+import { createSessionCookie, sessionCookieOptions, verifySessionCookie } from "./session";
 
 const SECRET = "test-secret-at-least-32-characters-long";
+const YEAR_IN_SECONDS = 365 * 24 * 60 * 60;
 
 const testUser = {
 	id: "user-1",
@@ -69,7 +65,7 @@ describe("session cookie", () => {
 				secure: false,
 				sameSite: "Lax",
 				path: "/",
-				maxAge: SESSION_TTL_SECONDS,
+				maxAge: YEAR_IN_SECONDS,
 			});
 		});
 

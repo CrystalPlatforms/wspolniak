@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { InferInsertModel, InferSelectModel } from "drizzle-orm";
 import { and, gte, lte, sql } from "drizzle-orm";
 import { getDb } from "@/db/setup";
 import { pushDeliveryEvents } from "./table";
 
-export type PushDeliveryEvent = InferSelectModel<typeof pushDeliveryEvents>;
-export type NewPushDeliveryEvent = InferInsertModel<typeof pushDeliveryEvents>;
-
 export type DeliveryOutcome = "success" | "gone" | "failure";
 export type DeliveryTriggerKind = "post" | "comment" | "mention";
 
-export interface DeliveryRecord {
+interface DeliveryRecord {
 	endpoint: string;
 	userId: string;
 	outcome: DeliveryOutcome;
@@ -18,12 +14,12 @@ export interface DeliveryRecord {
 	triggerKind: DeliveryTriggerKind;
 }
 
-export interface DeliveryWindow {
+interface DeliveryWindow {
 	from: Date;
 	to: Date;
 }
 
-export interface DeliveryCounts {
+interface DeliveryCounts {
 	attempts: number;
 	successes: number;
 }

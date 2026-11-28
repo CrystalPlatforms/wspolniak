@@ -5,7 +5,6 @@ import { AppError } from "@/core/errors";
 import { decryptRefreshToken, importEncryptionKey } from "@/core/youtube/crypto";
 import { refreshAccessToken } from "@/core/youtube/oauth";
 import { forwardChunk, startResumableUpload } from "@/core/youtube/upload";
-import { deleteVideo as deleteYoutubeVideo } from "@/core/youtube/videos";
 import { getYoutubeRefreshToken } from "@/db/instance";
 import { countTodayUTC, DAILY_VIDEO_LIMIT, logUploadEvent } from "@/db/video-uploads";
 import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
@@ -38,9 +37,6 @@ vi.mock("@/core/youtube/upload", () => ({
 	startResumableUpload: vi.fn(),
 	forwardChunk: vi.fn(),
 }));
-vi.mock("@/core/youtube/videos", () => ({
-	deleteVideo: vi.fn(),
-}));
 
 // Schematy i limity zostają prawdziwe — mockujemy tylko dostęp do bazy.
 vi.mock("@/db/video-uploads", async (importOriginal) => {
@@ -56,7 +52,6 @@ const mockForwardChunk = vi.mocked(forwardChunk);
 const mockGetToken = vi.mocked(getYoutubeRefreshToken);
 const mockCountToday = vi.mocked(countTodayUTC);
 const mockLogUploadEvent = vi.mocked(logUploadEvent);
-const mockDeleteYoutube = vi.mocked(deleteYoutubeVideo);
 
 const ENV = {
 	SESSION_SECRET: "secret",
@@ -374,68 +369,5 @@ describe("POST /api/video/confirm — passthrough (Video v2 #194)", () => {
 		const body = (await res.json()) as { error: string };
 		expect(body.error).toBe("Validation failed");
 		expect(mockLogUploadEvent).not.toHaveBeenCalled();
-	});
-});
-
-// F3 #197: POST /api/video/yt-delete — JEDNA zdolność usuwania z YouTube,
-// fire-and-forget: 202 natychmiast, błąd YouTube tylko w logu (nigdy w odpowiedzi).
-describe("POST /api/video/yt-delete", () => {
-	const waitUntilCalls: Promise<unknown>[] = [];
-	const executionCtx = {
-		waitUntil: (promise: Promise<unknown>) => {
-			waitUntilCalls.push(promise);
-		},
-		passThroughOnException: () => {},
-	} as unknown as ExecutionContext;
-
-	beforeEach(() => {
-		waitUntilCalls.length = 0;
-		connectedYoutube();
-		mockDeleteYoutube.mockResolvedValue(undefined);
-	});
-
-	it("returns 202 immediately and deletes on YouTube in the background, exactly once", async () => {
-		const res = await request(
-			"/api/video/yt-delete",
-			jsonInit("POST", JSON.stringify({ youtubeVideoId: "yt-1" })),
-			ENV,
-			executionCtx,
-		);
-
-		expect(res.status).toBe(202);
-		expect(waitUntilCalls).toHaveLength(1);
-		await waitUntilCalls[0];
-		expect(mockDeleteYoutube).toHaveBeenCalledExactlyOnceWith("yt-1", "ya29");
-	});
-
-	it("still returns 202 and only logs when the YouTube delete fails (#197)", async () => {
-		mockDeleteYoutube.mockRejectedValue(new Error("YouTube: quota exceeded"));
-		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-
-		const res = await request(
-			"/api/video/yt-delete",
-			jsonInit("POST", JSON.stringify({ youtubeVideoId: "yt-2" })),
-			ENV,
-			executionCtx,
-		);
-
-		expect(res.status).toBe(202);
-		await waitUntilCalls[0];
-		expect(consoleError).toHaveBeenCalled();
-		consoleError.mockRestore();
-	});
-
-	it("returns 400 'Validation failed' when youtubeVideoId is missing", async () => {
-		const res = await request(
-			"/api/video/yt-delete",
-			jsonInit("POST", JSON.stringify({ youtubeVideoId: "" })),
-			ENV,
-			executionCtx,
-		);
-
-		expect(res.status).toBe(400);
-		const body = (await res.json()) as { error: string };
-		expect(body.error).toBe("Validation failed");
-		expect(waitUntilCalls).toHaveLength(0);
 	});
 });

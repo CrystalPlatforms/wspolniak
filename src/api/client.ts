@@ -14,19 +14,24 @@ export class ApiError extends Error {
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
+/** Odpowiedź błędną (4xx/5xx) zamienia na `ApiError`; ciało bez `{ error }` daje komunikat generyczny. */
+export async function apiErrorFromResponse(response: Response): Promise<ApiError> {
+	const payload = (await response.json().catch(() => null)) as {
+		error?: unknown;
+		details?: unknown;
+	} | null;
+	return new ApiError(
+		response.status,
+		typeof payload?.error === "string" ? payload.error : `Błąd serwera (${response.status})`,
+		payload?.details,
+	);
+}
+
 /** Wywołanie z własnym `init` (FormData, strumień, własne nagłówki); błędy jak w `api.*`. */
 export async function apiRequest<T>(url: string, init: RequestInit = {}): Promise<T> {
 	const response = await fetch(url, init);
 	if (!response.ok) {
-		const payload = (await response.json().catch(() => null)) as {
-			error?: unknown;
-			details?: unknown;
-		} | null;
-		throw new ApiError(
-			response.status,
-			typeof payload?.error === "string" ? payload.error : `Błąd serwera (${response.status})`,
-			payload?.details,
-		);
+		throw await apiErrorFromResponse(response);
 	}
 	return response.json() as Promise<T>;
 }

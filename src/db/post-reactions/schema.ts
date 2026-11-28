@@ -2,10 +2,9 @@
 import { z } from "zod";
 import { reactionTypes } from "./table";
 
-export const reactionTypeEnum = z.enum(reactionTypes);
-
+/** Body `PUT/POST …/reactions` — jeden z dozwolonych typów reakcji. */
 export const upsertReactionSchema = z.object({
-	reactionType: reactionTypeEnum,
+	reactionType: z.enum(reactionTypes),
 });
 
 export type UpsertReactionRequest = z.infer<typeof upsertReactionSchema>;

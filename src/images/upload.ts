@@ -3,8 +3,8 @@ import { compressImage } from "@/images/compress";
 
 /**
  * Upload zdjęć do Cloudflare Images (issue #135): deep module łączący batch
- * upload-urls, kompresję i bezpośredni upload — z twardym timeoutem i jasnymi
- * błędami zamiast generycznego "Load failed" z przeglądarki.
+ * upload-urls, kompresję i bezpośredni upload — z twardym timeoutem dla
+ * requestów JSON i jasnymi błędami zamiast generycznego "Load failed" z przeglądarki.
  */
 
 /** Twardy limit czasu szybkiego requestu JSON (batch upload-urls, create-post) w ms. */
@@ -20,7 +20,7 @@ export interface ImageUploadProgress {
 
 /**
  * Opcje `uploadImages` (issue #203): progres % z realnych bajtów, ostrzeżenie
- * „wolne łącze" z mierzonej przepustowości, telemetria etapów.
+ * „wolne łącze" z mierzonej przepustowości.
  */
 export interface UploadImagesOptions {
 	/** Progres uploadu POJEDYNCZEGO pliku z realnych bajtów (XHR upload.onprogress). */
@@ -30,15 +30,10 @@ export interface UploadImagesOptions {
 	 * (100 KB/s) po min. SLOW_LINK_MIN_SAMPLE_MS (2 s) transferu; raz na plik.
 	 */
 	onSlowLink?: (fileName: string) => void;
-	/**
-	 * Telemetria etapów (compress / transfer) — domyślnie console.info.
-	 * Iniekcja dla testów.
-	 */
-	onTelemetry?: (t: UploadStageTelemetry) => void;
 }
 
-/** Telemetria jednego etapu uploadu pliku — diagnostyka „gdzie ucieka czas". */
-export interface UploadStageTelemetry {
+/** Telemetria jednego etapu uploadu pliku — diagnostyka „gdzie ucieka czas" (console.info). */
+interface UploadStageTelemetry {
 	fileName: string;
 	stage: "compress" | "transfer";
 	durationMs: number;
@@ -66,7 +61,12 @@ export const SLOW_LINK_THRESHOLD_BPS = 100_000;
 export const SLOW_LINK_MIN_SAMPLE_MS = 2_000;
 
 /** Kroki flow — trafiają do szczegółów błędu i raportu nieudanego uploadu. */
-export type UploadStep = "upload-urls" | "compress" | "image-upload" | "create-post";
+export type UploadStep =
+	| "upload-urls"
+	| "compress"
+	| "image-upload"
+	| "create-post"
+	| "save-post-edit";
 
 export type UploadErrorKind = "timeout" | "network" | "http" | "unknown";
 
@@ -87,13 +87,8 @@ export class UploadFlowError extends Error {
 	}
 }
 
-/** Tłumaczy surowy błąd fetch/compress na UploadFlowError z polskim komunikatem. */
-function describeUploadError(
-	error: unknown,
-	step: UploadStep,
-	fileName?: string,
-	timeoutMs: number = UPLOAD_TIMEOUT_MS,
-): UploadFlowError {
+/** Tłumaczy surowy błąd fetch/compress/XHR na UploadFlowError z polskim komunikatem. */
+function describeUploadError(error: unknown, step: UploadStep, fileName?: string): UploadFlowError {
 	const name = error instanceof Error ? error.name : "";
 	const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 
@@ -102,9 +97,7 @@ function describeUploadError(
 		return new UploadFlowError(
 			step,
 			"timeout",
-			fileName
-				? `Przesłanie zdjęcia „${fileName}" trwało zbyt długo (limit ${timeoutMs / 1000} s) — połączenie jest zbyt wolne. Spróbuj ponownie lub dodaj mniej zdjęć naraz.`
-				: `Serwer nie odpowiedział w ciągu ${timeoutMs / 1000} s — połączenie jest zbyt wolne. Spróbuj ponownie.`,
+			`Serwer nie odpowiedział w ciągu ${UPLOAD_TIMEOUT_MS / 1000} s — połączenie jest zbyt wolne. Spróbuj ponownie.`,
 			detail,
 			fileName,
 		);
@@ -133,21 +126,19 @@ function describeUploadError(
 }
 
 /**
- * fetch z twardym timeoutem i tłumaczeniem błędów sieci na UploadFlowError.
- * Używany przez uploadImages i createPost (krok `create-post`).
- * `timeoutMs` domyślnie UPLOAD_TIMEOUT_MS; upload pliku nadaje własny, większy limit.
+ * fetch z twardym timeoutem UPLOAD_TIMEOUT_MS i tłumaczeniem błędów sieci na
+ * UploadFlowError — dla szybkich requestów JSON (uploadImages, createPost).
+ * Upload samego pliku nie idzie tędy: XHR bez limitu (patrz uploadFileXhr).
  */
 export async function uploadFetch(
 	url: string,
 	init: RequestInit,
 	step: UploadStep,
-	fileName?: string,
-	timeoutMs: number = UPLOAD_TIMEOUT_MS,
 ): Promise<Response> {
 	try {
-		return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+		return await fetch(url, { ...init, signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS) });
 	} catch (error) {
-		throw describeUploadError(error, step, fileName, timeoutMs);
+		throw describeUploadError(error, step);
 	}
 }
 
@@ -224,8 +215,7 @@ async function uploadImagesInner(files: File[], options?: UploadImagesOptions): 
 				file.name,
 			);
 		}
-		// Telemetria etapów (#203): mierzy compress i transfer — domyślnie
-		// console.info, opcjonalnie iniekcja przez options.onTelemetry (testy).
+		// Telemetria etapów (#203): mierzy compress i transfer — w konsoli (diagnostyka „gdzie ucieka czas").
 		const emit = (stage: "compress" | "transfer", durationMs: number): void => {
 			const entry: UploadStageTelemetry = {
 				fileName: file.name,
@@ -233,9 +223,8 @@ async function uploadImagesInner(files: File[], options?: UploadImagesOptions): 
 				durationMs,
 				bytes: compressed.size,
 			};
-			if (options?.onTelemetry) options.onTelemetry(entry);
 			// biome-ignore lint/suspicious/noConsole: telemetria uploadu widoczna w konsoli (diagnostyka #203)
-			else console.info("[upload]", entry);
+			console.info("[upload]", entry);
 		};
 		const compressStart = Date.now();
 		let compressed: File;

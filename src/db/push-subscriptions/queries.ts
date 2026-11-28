@@ -2,22 +2,26 @@
 import type { InferSelectModel } from "drizzle-orm";
 import { and, eq, getTableColumns, isNull, ne } from "drizzle-orm";
 import { users } from "@/db/identity/table";
+import { requireRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
 import { pushSubscriptions } from "./table";
 
 export type PushSubscription = InferSelectModel<typeof pushSubscriptions>;
 
+/**
+ * Jedna subskrypcja na użytkownika: przed zapisem znikają wiersze z innymi endpointami
+ * (iOS rotuje endpoint po reinstalacji PWA / wyczyszczeniu danych Safari). Bez tego
+ * fan-out leci na martwe endpointy, żywe urządzenie nic nie dostaje, a logi CF wyglądają
+ * czysto. Ten sam endpoint zapisany ponownie = update kluczy i właściciela.
+ */
 export async function saveSubscription(input: {
 	userId: string;
 	endpoint: string;
 	p256dh: string;
 	auth: string;
 }): Promise<PushSubscription> {
-	// One subscription per user: drop any rows pointing at stale endpoints
-	// (iOS rotates endpoints after PWA reinstall / Safari data clear). Without
-	// this, push fans out to dead endpoints, the live device receives nothing,
-	// and CF logs look clean. See docs/push-debugging.md.
-	await getDb()
+	const db = getDb();
+	await db
 		.delete(pushSubscriptions)
 		.where(
 			and(
@@ -26,7 +30,7 @@ export async function saveSubscription(input: {
 			),
 		);
 
-	const rows = await getDb()
+	const rows = await db
 		.insert(pushSubscriptions)
 		.values({ id: crypto.randomUUID(), ...input })
 		.onConflictDoUpdate({
@@ -35,9 +39,7 @@ export async function saveSubscription(input: {
 		})
 		.returning();
 
-	const row = rows[0];
-	if (!row) throw new Error("saveSubscription: insert returned no rows");
-	return row;
+	return requireRow(rows, "saveSubscription");
 }
 
 export async function deleteSubscriptionByEndpoint(endpoint: string): Promise<boolean> {
@@ -49,16 +51,28 @@ export async function deleteSubscriptionByEndpoint(endpoint: string): Promise<bo
 	return rows.length > 0;
 }
 
-/** Subskrypcje czynnych członków poza `excludeUserId` — usunięci użytkownicy zostawiają
- * wiersze w tabeli, a ich urządzenia nie mogą dalej dostawać pushy. */
-export async function getActiveSubscriptions(excludeUserId: string): Promise<PushSubscription[]> {
+/**
+ * Subskrypcje wyłącznie czynnych członków — usunięci użytkownicy zostawiają wiersze
+ * w tabeli, a ich urządzenia nie mogą dalej dostawać pushy (ani fan-out, ani celowanych).
+ * Wybór jawnie po kolumnach subskrypcji: join nie dokleja kolumn users do wiersza.
+ */
+function subscriptionsOfActiveUsers() {
 	return getDb()
 		.select(getTableColumns(pushSubscriptions))
 		.from(pushSubscriptions)
-		.innerJoin(users, eq(pushSubscriptions.userId, users.id))
-		.where(and(ne(pushSubscriptions.userId, excludeUserId), isNull(users.deletedAt)));
+		.innerJoin(users, eq(pushSubscriptions.userId, users.id));
 }
 
+const activeUser = isNull(users.deletedAt);
+
+/** Subskrypcje wszystkich czynnych członków poza `excludeUserId` (fan-out o nowym poście). */
+export async function getActiveSubscriptions(excludeUserId: string): Promise<PushSubscription[]> {
+	return subscriptionsOfActiveUsers().where(
+		and(ne(pushSubscriptions.userId, excludeUserId), activeUser),
+	);
+}
+
+/** Subskrypcje jednego członka (push o komentarzu pod jego postem, wzmianka o nim). */
 export async function getSubscriptionsByUserId(userId: string): Promise<PushSubscription[]> {
-	return getDb().select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
+	return subscriptionsOfActiveUsers().where(and(eq(pushSubscriptions.userId, userId), activeUser));
 }

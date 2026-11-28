@@ -6,7 +6,10 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { type FeedPage, postKeys } from "@/api/posts";
 import { Feed } from "@/components/app/feed";
 import { PullToRefresh } from "@/components/app/pull-to-refresh";
-import { useVideoPublishedToast } from "@/components/app/use-video-published-toast";
+import {
+	parseVideoPublishedSearch,
+	useVideoPublishedToast,
+} from "@/components/app/use-video-published-toast";
 import { Button } from "@/components/ui/button";
 import { getFeedPage } from "@/core/functions/feed";
 
@@ -33,10 +36,7 @@ export const Route = createFileRoute("/app/")({
 	},
 	// ?videoPublished=1 — powrót po publikacji posta z wideo (Video v2 #194);
 	// feed pokazuje jednokrotnie toast o przetwarzaniu HD i czyści flagę.
-	// Klucz trafia do wyniku TYLKO gdy faktycznie true — inaczej TanStack
-	// dopisywałby do każdego URL-a feeda `?videoPublished=false` (reviza #245).
-	validateSearch: (search: Record<string, unknown>): { videoPublished?: boolean } =>
-		search.videoPublished === true || search.videoPublished === "1" ? { videoPublished: true } : {},
+	validateSearch: parseVideoPublishedSearch,
 	component: FeedScreen,
 });
 

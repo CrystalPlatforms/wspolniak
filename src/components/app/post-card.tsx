@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { IconExternalLink, IconMessageCircle, IconPinned } from "@tabler/icons-react";
+import { IconExternalLink, IconMessageCircle } from "@tabler/icons-react";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { BookmarkButton } from "@/components/app/bookmark-button";
+import type { PostData } from "@/api/posts";
 import { EmojiReactions } from "@/components/app/emoji-reactions";
 import { FadeImage } from "@/components/app/fade-image";
 import { ImageLightbox } from "@/components/app/image-lightbox";
@@ -13,13 +13,12 @@ import {
 	SkeletonHeader,
 	SkeletonMeta,
 } from "@/components/app/post-card-skeleton";
-import { PostCornerActions } from "@/components/app/post-corner-actions";
+import { formatRelativeTime, PinnedBadge, PostHeader } from "@/components/app/post-header";
+import { usePostLightbox, usePostVideoDialog } from "@/components/app/post-media";
 import { PostRichContent } from "@/components/app/post-rich-content";
-import { PostWhoReacted } from "@/components/app/post-who-reacted";
 import { ReactionChips } from "@/components/app/reaction-chips";
 import { useBootSequence } from "@/core/boot-sequence";
-import type { PostFileEntry } from "@/db/post-files/schema";
-import type { PostLocationPayload, PostPollData } from "@/db/posts/schema";
+import type { Role } from "@/db/identity/table";
 import { getImageUrl } from "@/images/client";
 import { useInView } from "@/lib/use-in-view";
 import { LazyVideoDialog } from "./lazy-video-dialog";
@@ -31,52 +30,18 @@ const MAX_FEED_IMAGES = 2;
 const POST_CARD_STAGES = ["text", "reactions", "photos"] as const;
 type PostCardStage = (typeof POST_CARD_STAGES)[number];
 
-interface PostCardImage {
-	id: string;
-	postId: string;
-	cfImageId: string;
-	displayOrder: number;
-	createdAt: string;
-}
-
-export interface PostCardVideo {
-	/** Video v2 (#194): wideo płyną z JSONB posta — bez id/position. */
-	youtubeVideoId: string;
-	title: string;
-	thumbnailUrl: string;
-}
-
-export interface PostCardPost {
-	id: string;
-	authorId: string;
-	description: string | null;
-	createdAt: string;
-	updatedAt: string;
-	author: { id: string; name: string };
-	images: PostCardImage[];
-	videos?: PostCardVideo[];
-	/** Ankieta z zagregowanymi wynikami (#241) — dokleja enrichPosts. */
-	poll?: PostPollData | null;
-	/** Lokalizacja (#242) — kompaktowa karta z linkiem do map. */
-	location?: PostLocationPayload | null;
-	/** Załączniki (#243) — wiersze plików pod zdjęciami/wideo. */
-	files?: PostFileEntry[];
-	commentCount?: number;
-	pinned?: boolean;
-}
-
 interface PostCardProps {
-	post: PostCardPost;
+	post: PostData;
 	imageAccountHash: string;
 	currentUserId: string;
-	currentUserRole: string;
+	currentUserRole: Role;
 }
 
 /**
  * Pojedyncza karta posta — współdzielona przez feed i Bibliotekę (#127).
- * Hermetyzuje własny lightbox, by rodzic (Feed / BookmarksList) był prostym mapem.
- * Od #145 zarządza też sekwencją odsłaniania (useBootSequence): zimny start
- * pokazuje szkielety etapów, warm (nawigacja kliencka) — pełną treść od razu.
+ * Hermetyzuje własny lightbox i player wideo, by rodzic (Feed / BookmarksList)
+ * był prostym mapem. Od #145 zarządza też sekwencją odsłaniania (useBootSequence):
+ * zimny start pokazuje szkielety etapów, warm (nawigacja kliencka) — pełną treść od razu.
  * Zdjęcia pobierają się równolegle od montażu (lazy); placeholder wygasa
  * płynnym fade'em (#146), gdy zdjęcie jest załadowane ORAZ etap reactions
  * już widoczny (kolejność wymuszona).
@@ -87,17 +52,15 @@ export function PostCard({
 	currentUserId,
 	currentUserRole,
 }: PostCardProps) {
-	const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 	const [loadedImages, setLoadedImages] = useState<ReadonlySet<string>>(() => new Set());
-	/** Wideo otwarte w dialogu (Video v2 F4 #198) — null = zamknięty. */
-	const [dialogVideo, setDialogVideo] = useState<PostCardVideo | null>(null);
 
 	// Lazy loading #247: article obserwowany IntersectionObserverem — sekcje, które
 	// fetchują (EmojiReactions, BookmarkButton), montują się dopiero, gdy karta
 	// wejdzie w widok. Karty pod foldem nie wysyłają 2 zapytań sieciowych na kartę.
 	const { ref: cardRef, inView: cardInView } = useInView<HTMLElement>();
+	const { openImage, lightbox } = usePostLightbox(post, imageAccountHash);
+	const { video: dialogVideo, openVideo, close: closeVideo } = usePostVideoDialog();
 
-	const canManage = post.authorId === currentUserId || currentUserRole === "admin";
 	const visibleImages = post.images.slice(0, MAX_FEED_IMAGES);
 	const remaining = post.images.length - MAX_FEED_IMAGES;
 
@@ -117,16 +80,6 @@ export function PostCard({
 		});
 	};
 
-	const lightboxImages = post.images.map((img) => ({
-		id: img.id,
-		src: getImageUrl({
-			accountHash: imageAccountHash,
-			cfImageId: img.cfImageId,
-			variant: "public",
-		}),
-		alt: `Zdjęcie ${img.displayOrder + 1}`,
-	}));
-
 	return (
 		<article
 			ref={cardRef}
@@ -134,35 +87,17 @@ export function PostCard({
 				post.pinned ? "border-2 border-primary" : "border-border"
 			}`}
 		>
-			{post.pinned && (
-				<span
-					role="img"
-					aria-label="Przypięty post"
-					className="absolute -top-2 -left-2 flex size-7 items-center justify-center rounded-full bg-primary text-primary-foreground shadow"
-				>
-					<IconPinned className="size-4" aria-hidden="true" />
-				</span>
-			)}
+			<PinnedBadge pinned={post.pinned} />
 
 			{visible.text ? (
 				<>
-					<div className="mb-2 flex items-center gap-2">
-						<span className="font-semibold text-foreground">{post.author.name}</span>
-						<time className="text-sm text-muted-foreground" dateTime={post.createdAt}>
-							{formatRelativeTime(post.createdAt)}
-						</time>
-						<div className="ml-auto flex items-center gap-1">
-							{cardInView && <BookmarkButton postId={post.id} />}
-							<PostWhoReacted target={{ kind: "post", postId: post.id }} />
-							<PostCornerActions
-								postId={post.id}
-								canManage={canManage}
-								isAdmin={currentUserRole === "admin"}
-								description={post.description}
-								pinned={post.pinned}
-							/>
-						</div>
-					</div>
+					<PostHeader
+						post={post}
+						actor={{ userId: currentUserId, role: currentUserRole }}
+						timeLabel={formatRelativeTime(post.createdAt)}
+						showBookmark={cardInView}
+						className="mb-2"
+					/>
 
 					{post.description && (
 						<MarkdownText text={post.description} className="mb-3 break-words text-foreground" />
@@ -192,7 +127,7 @@ export function PostCard({
 							<button
 								key={image.id}
 								type="button"
-								onClick={() => setLightboxIndex(index)}
+								onClick={() => openImage(index)}
 								className="relative overflow-hidden rounded-md"
 							>
 								<FadeImage
@@ -217,49 +152,26 @@ export function PostCard({
 				</div>
 			)}
 
-			{visible.photos && post.videos && post.videos.length > 0 && (
+			{visible.photos && post.videos.length > 0 && (
 				<div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
 					{post.videos.map((video) => (
-						<VideoPosterButton key={video.youtubeVideoId} video={video} onOpen={setDialogVideo} />
+						<VideoPosterButton key={video.youtubeVideoId} video={video} onOpen={openVideo} />
 					))}
 				</div>
 			)}
 
 			{visible.reactions ? <PostCardMeta post={post} cardInView={cardInView} /> : <SkeletonMeta />}
 
-			{lightboxImages.length > 0 && (
-				<ImageLightbox
-					images={lightboxImages}
-					initialIndex={lightboxIndex ?? 0}
-					open={lightboxIndex !== null}
-					onClose={() => setLightboxIndex(null)}
-				/>
-			)}
+			{lightbox.images.length > 0 && <ImageLightbox {...lightbox} />}
 
-			{/* Video v2 F4 (#198): miniatura otwiera player w dialogu — bez inline playback na karcie. */}
-			<LazyVideoDialog video={dialogVideo} onClose={() => setDialogVideo(null)} />
+			{/* Miniatura otwiera player w dialogu — bez inline playback na karcie (Video v2 F4 #198). */}
+			<LazyVideoDialog video={dialogVideo} onClose={closeVideo} />
 		</article>
 	);
 }
 
-function formatRelativeTime(isoDate: string): string {
-	const date = new Date(isoDate);
-	const now = new Date();
-	const diffMs = now.getTime() - date.getTime();
-	const diffMin = Math.floor(diffMs / 60_000);
-
-	if (diffMin < 1) return "przed chwilą";
-	if (diffMin < 60) return `${diffMin} min temu`;
-	const diffHours = Math.floor(diffMin / 60);
-	if (diffHours < 24) return `${diffHours} godz. temu`;
-	const diffDays = Math.floor(diffHours / 24);
-	if (diffDays < 7) return `${diffDays} dn. temu`;
-
-	return date.toLocaleDateString("pl-PL");
-}
-
 interface PostCardMetaProps {
-	post: PostCardPost;
+	post: PostData;
 	cardInView: boolean;
 }
 
@@ -280,7 +192,7 @@ function PostCardMeta({ post, cardInView }: PostCardMetaProps) {
 					className="flex items-center gap-1.5 rounded-md px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground sm:gap-1 sm:px-2 sm:py-1"
 				>
 					<IconMessageCircle className="size-6 sm:size-4" aria-hidden="true" />
-					{post.commentCount ?? 0}
+					{post.commentCount}
 				</Link>
 				{cardInView && <EmojiReactions target={{ kind: "post", postId: post.id }} />}
 				{cardInView && <ReactionChips target={{ kind: "post", postId: post.id }} />}

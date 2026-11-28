@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { AppError } from "@/core/errors";
+import { firstRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
-import type { PostPollPayload } from "./schema";
-import { postPollSchema } from "./schema";
+import { type PostPollPayload, postPollSchema } from "./schema";
 import { postPollVotes, posts } from "./table";
 
 /** Wyniki ankiety dla klienta — same liczniki, bez tożsamości głosujących. */
@@ -32,7 +32,7 @@ export async function voteOnPostPoll(
 		.from(posts)
 		.where(and(eq(posts.id, postId), isNull(posts.deletedAt)))
 		.limit(1);
-	const row = rows[0];
+	const row = firstRow(rows);
 	if (!row) {
 		throw new AppError("Post nie istnieje", 404);
 	}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment node
 import { seedRow, seedUser, setupTestDb, testDb } from "@/test/db";
-import { countTodayUTC, logUploadEvent, utcDayStart } from "./queries";
+import { countTodayUTC, logUploadEvent } from "./queries";
 import { videoUploadEvents } from "./table";
 
 setupTestDb();
@@ -18,14 +18,6 @@ const MIDNIGHT = new Date("2026-07-14T00:00:00Z");
 function seedUploadEvent(id: string, authorId: string, createdAt: Date) {
 	return seedRow(videoUploadEvents, { id, authorId, createdAt });
 }
-
-describe("utcDayStart", () => {
-	it("returns UTC midnight of the given day, whatever the runtime timezone", () => {
-		expect(utcDayStart(new Date("2026-07-14T23:30:00Z"))).toEqual(new Date("2026-07-14T00:00:00Z"));
-		expect(utcDayStart(new Date("2026-07-15T00:00:00Z"))).toEqual(new Date("2026-07-15T00:00:00Z"));
-		expect(utcDayStart(new Date("2026-12-31T23:59:59Z"))).toEqual(new Date("2026-12-31T00:00:00Z"));
-	});
-});
 
 describe("countTodayUTC", () => {
 	afterEach(() => {

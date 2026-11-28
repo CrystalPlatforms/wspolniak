@@ -8,7 +8,9 @@
  * - Sekcje Posty / Komentarze / Albumy renderują się tylko gdy niepuste,
  *   linki: post → /app/post/$id, album → /app/albums/$id, komentarz → post.
  * - Router stubujemy na granicy (Link → <a>), bez jest-dom: asercje przez
- *   toBeNull/	textContent.
+ *   toBeNull / textContent.
+ * - Opis posta to markdown: snippet pokazuje sam tekst (linki, emfaza, nagłówki
+ *   bez składni), ucięty do ~120 znaków.
  */
 
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -55,7 +57,7 @@ const ALBUM = {
 };
 
 describe("SearchResults", () => {
-	it("renderuje 4 taby z licznikami; domyślnie aktywny Posty z linkiem do posta", () => {
+	it("renderuje 3 taby z licznikami; domyślnie aktywny Posty z linkiem do posta", () => {
 		const { container } = render(
 			<SearchResults
 				query="wakacje"
@@ -109,6 +111,43 @@ describe("SearchResults", () => {
 		fireEvent.click(screen.getByRole("tab", { name: /Komentarze/ }));
 		expect(screen.getByText(/Piękny zachód słońca/)).not.toBeNull();
 		expect(screen.getByText(/Tata/)).not.toBeNull();
+	});
+
+	it("snippet opisu zostawia sam tekst markdowna (link, emfaza, nagłówek)", () => {
+		render(
+			<SearchResults
+				query="wakacje"
+				posts={[
+					{
+						...POST,
+						description:
+							"## Wakacje **nad morzem**\nPrzeczytaj [relację](https://example.com) `tu`",
+					},
+				]}
+				comments={[]}
+				albums={[]}
+				accountHash="hash"
+			/>,
+		);
+
+		expect(screen.getByText("Wakacje nad morzem Przeczytaj relację tu")).not.toBeNull();
+	});
+
+	it("długi opis jest ucinany do ~120 znaków z wielokropkiem", () => {
+		render(
+			<SearchResults
+				query="wakacje"
+				posts={[{ ...POST, description: `Słowo `.repeat(40).trim() }]}
+				comments={[]}
+				albums={[]}
+				accountHash="hash"
+			/>,
+		);
+
+		const snippetText = screen.getByRole("link", { name: /słowo/i }).textContent ?? "";
+		const description = snippetText.slice(0, snippetText.indexOf("Mama"));
+		expect(description.endsWith("…")).toBe(true);
+		expect(description.length).toBe(120);
 	});
 
 	it("aktywny tab bez wyników → komunikat w obszarze wyników", () => {

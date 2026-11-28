@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader } from "@/components/ui/loader";
+import { MAX_ALBUM_TITLE_LENGTH } from "@/db/albums/schema";
 import { cn } from "@/lib/utils";
 
 export interface NewAlbumSubmitData {
@@ -90,7 +91,7 @@ export function NewAlbumForm({ onSubmit, isSubmitting, onBack }: NewAlbumFormPro
 					value={title}
 					onChange={(e) => setTitle(e.target.value)}
 					placeholder="np. Wakacje 2026"
-					maxLength={100}
+					maxLength={MAX_ALBUM_TITLE_LENGTH}
 				/>
 			</div>
 

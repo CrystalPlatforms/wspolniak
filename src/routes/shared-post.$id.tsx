@@ -3,7 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { fetchSharedPost, sharedPostKeys } from "@/api/public-posts";
 import { MarkdownText } from "@/components/app/markdown-text";
+import { formatPostDate } from "@/components/app/post-header";
 import { Skeleton } from "@/components/ui/skeleton";
+import { getImageUrl } from "@/images/client";
 
 export const Route = createFileRoute("/shared-post/$id")({
 	component: SharedPostPage,
@@ -49,13 +51,7 @@ function SharedPostPage() {
 					<div className="flex items-center gap-2">
 						<span className="font-semibold text-foreground">{post.author.name}</span>
 						<time className="text-sm text-muted-foreground" dateTime={post.createdAt}>
-							{new Date(post.createdAt).toLocaleDateString("pl-PL", {
-								day: "numeric",
-								month: "long",
-								year: "numeric",
-								hour: "2-digit",
-								minute: "2-digit",
-							})}
+							{formatPostDate(post.createdAt)}
 						</time>
 					</div>
 
@@ -66,7 +62,11 @@ function SharedPostPage() {
 					{post.images.length > 0 && (
 						<div className="space-y-2">
 							{post.images.map((image) => {
-								const src = `https://imagedelivery.net/${response.meta.imageAccountHash}/${image.cfImageId}/public`;
+								const src = getImageUrl({
+									accountHash: response.meta.imageAccountHash,
+									cfImageId: image.cfImageId,
+									variant: "public",
+								});
 								return (
 									<div key={image.id}>
 										<img

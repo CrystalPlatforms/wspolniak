@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { constantTimeEqual, hmacSha256Base64Url } from "@/lib/crypto";
+import { base64UrlToText, textToBase64Url } from "@/lib/encoding";
 import type { Role } from "./table";
 
 export const SESSION_COOKIE_NAME = "session";
 
 /** Tyle ważny jest podpis w cookie — i tyle samo cookie trwa w przeglądarce. */
-export const SESSION_TTL_SECONDS = 365 * 24 * 60 * 60;
+const SESSION_TTL_SECONDS = 365 * 24 * 60 * 60;
 
 interface SessionUser {
 	id: string;
@@ -34,45 +37,37 @@ export function sessionCookieOptions(secure: boolean): {
 	};
 }
 
+/** Sesja jako JWT HS256: `header.payload.signature`, wszystko base64url, podpisane HMAC-em sekretu. */
 export async function createSessionCookie(user: SessionUser, secret: string): Promise<string> {
-	const header = { alg: "HS256", typ: "JWT" };
 	const now = Math.floor(Date.now() / 1000);
-	const payload = {
-		userId: user.id,
-		name: user.name,
-		role: user.role,
-		iat: now,
-		exp: now + SESSION_TTL_SECONDS,
-	};
+	const header = textToBase64Url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+	const payload = textToBase64Url(
+		JSON.stringify({
+			userId: user.id,
+			name: user.name,
+			role: user.role,
+			iat: now,
+			exp: now + SESSION_TTL_SECONDS,
+		}),
+	);
+	const signingInput = `${header}.${payload}`;
 
-	const encodedHeader = base64UrlEncode(JSON.stringify(header));
-	const encodedPayload = base64UrlEncode(JSON.stringify(payload));
-	const signingInput = `${encodedHeader}.${encodedPayload}`;
-
-	const key = await importKey(secret);
-	const signature = await sign(key, signingInput);
-
-	return `${signingInput}.${signature}`;
+	return `${signingInput}.${await hmacSha256Base64Url(secret, signingInput)}`;
 }
 
+/** null, gdy podpis nie pasuje, token nie jest JWT albo wygasł. */
 export async function verifySessionCookie(
 	token: string,
 	secret: string,
 ): Promise<SessionPayload | null> {
-	const parts = token.split(".");
-	if (parts.length !== 3) return null;
+	const [encodedHeader, encodedPayload, signature, ...rest] = token.split(".");
+	if (!encodedHeader || !encodedPayload || !signature || rest.length > 0) return null;
 
-	const [encodedHeader, encodedPayload, signature] = parts;
-	if (!encodedHeader || !encodedPayload || !signature) return null;
-
-	const signingInput = `${encodedHeader}.${encodedPayload}`;
-	const key = await importKey(secret);
-	const expectedSignature = await sign(key, signingInput);
-
-	if (signature !== expectedSignature) return null;
+	const expectedSignature = await hmacSha256Base64Url(secret, `${encodedHeader}.${encodedPayload}`);
+	if (!constantTimeEqual(signature, expectedSignature)) return null;
 
 	try {
-		const payload = JSON.parse(base64UrlDecode(encodedPayload));
+		const payload = JSON.parse(base64UrlToText(encodedPayload));
 		const now = Math.floor(Date.now() / 1000);
 		if (typeof payload.exp === "number" && payload.exp < now) return null;
 
@@ -84,33 +79,4 @@ export async function verifySessionCookie(
 	} catch {
 		return null;
 	}
-}
-
-function base64UrlEncode(str: string): string {
-	const bytes = new TextEncoder().encode(str);
-	const binary = String.fromCharCode(...bytes);
-	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function base64UrlDecode(str: string): string {
-	const padded = str.replace(/-/g, "+").replace(/_/g, "/");
-	const binary = atob(padded);
-	const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-	return new TextDecoder().decode(bytes);
-}
-
-async function importKey(secret: string): Promise<CryptoKey> {
-	return crypto.subtle.importKey(
-		"raw",
-		new TextEncoder().encode(secret),
-		{ name: "HMAC", hash: "SHA-256" },
-		false,
-		["sign"],
-	);
-}
-
-async function sign(key: CryptoKey, data: string): Promise<string> {
-	const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
-	const binary = String.fromCharCode(...new Uint8Array(signature));
-	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }

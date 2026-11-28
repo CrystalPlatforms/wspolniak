@@ -22,7 +22,8 @@ import {
 } from "@tanstack/react-router";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { PostCard, type PostCardPost } from "./post-card";
+import { makePost } from "@/test/post-fixture";
+import { PostCard } from "./post-card";
 
 // Choreografia bootu = granica czasu; w tym teście zawsze warm (settled),
 // żeby asercje dotyczyły wyłącznie nawigacji.
@@ -31,21 +32,6 @@ vi.mock("@/core/boot-splash", () => ({
 }));
 
 // Miniatura wideo ma własne testy; tutaj wycięta, by nie ciągnąć jej zależności.
-const NOW = "2026-08-21T12:00:00.000Z";
-
-function makePost(): PostCardPost {
-	return {
-		id: "p1",
-		authorId: "a1",
-		description: "Opis posta",
-		createdAt: NOW,
-		updatedAt: NOW,
-		author: { id: "a1", name: "Babcia" },
-		images: [],
-		videos: [],
-		commentCount: 3,
-	};
-}
 
 function renderCardInRouter() {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -53,7 +39,7 @@ function renderCardInRouter() {
 		component: () => (
 			<QueryClientProvider client={queryClient}>
 				<PostCard
-					post={makePost()}
+					post={makePost({ commentCount: 3 })}
 					imageAccountHash="hash"
 					currentUserId="u1"
 					currentUserRole="member"

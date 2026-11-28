@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { AppError } from "@/core/errors";
-import { magicLinkPath } from "@/db/identity/magic-link";
 import {
 	findActiveUserById,
+	getActiveAdmin,
 	listActiveMembers,
+	magicLinkPath,
 	regenerateMemberToken,
-} from "@/db/identity/queries";
-import { getShareCode } from "@/db/instance/queries";
-import { shareLoginSchema, shareVerifySchema } from "@/db/instance/schema";
+} from "@/db/identity";
+import { getShareCode, shareLoginSchema, shareVerifySchema } from "@/db/instance";
 import { createHono } from "@/hono/factory";
 import { forbidden, orNotFound, parseJson } from "@/hono/http";
 import { createRateLimiter } from "@/hono/middleware/rate-limit";
@@ -52,10 +52,7 @@ shareEndpoint.post("/login", loginLimiter, async (c) => {
 	const { code, memberId } = await parseJson(c, shareLoginSchema);
 
 	if (code === ADMIN_SHARE_CODE) {
-		const admin = await orNotFound(
-			(await listActiveMembers()).find((m) => m.role === "admin"),
-			"Admin not found",
-		);
+		const admin = await orNotFound(await getActiveAdmin(), "Admin not found");
 		const { plaintextToken } = await regenerateMemberToken(admin.id);
 		return c.json({ redirectUrl: magicLinkPath(plaintextToken) });
 	}

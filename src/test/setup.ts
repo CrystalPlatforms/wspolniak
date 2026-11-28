@@ -110,6 +110,15 @@ function installJsdomStubs(): void {
 	}
 
 	/**
+	 * jsdom nie implementuje `document.elementFromPoint` (brak layoutu). Emoji picker
+	 * używa go przy drag-picku (puszczenie palca nad emoji) — w testach „nic nie leży
+	 * pod punktem", więc gest spada do zwykłego otwarcia pilli.
+	 */
+	if (typeof document !== "undefined" && typeof document.elementFromPoint !== "function") {
+		document.elementFromPoint = () => null;
+	}
+
+	/**
 	 * jsdom nie implementuje `window.matchMedia` (brak layoutu / media queries). Wołają
 	 * je ThemeProvider, EmojiReactionPicker i detekcja PWA (`isStandalone`). Domyślnie
 	 * `matches: true`; pojedynczy test może nadpisać `window.matchMedia` własnym stubem

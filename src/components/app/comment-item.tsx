@@ -12,13 +12,16 @@ import { MentionText } from "@/components/app/mention-text";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Loader } from "@/components/ui/loader";
+import { canDeleteComment } from "@/core/authorization";
 import { canAddReply } from "@/db/comments/reply-rules";
+import { MAX_COMMENT_LENGTH } from "@/db/comments/schema";
+import type { Role } from "@/db/identity/table";
 
 interface CommentItemProps {
 	comment: CommentThread | CommentReply;
 	postId: string;
 	currentUserId: string;
-	currentUserRole: string;
+	currentUserRole: Role;
 }
 
 function formatCommentDate(iso: string): string {
@@ -37,7 +40,7 @@ export function CommentItem({ comment, postId, currentUserId, currentUserRole }:
 	const [replyMentions, setReplyMentions] = useState<Mention[]>([]);
 
 	const isTopLevel = comment.parentId === null;
-	const canManage = currentUserId === comment.authorId || currentUserRole === "admin";
+	const canManage = canDeleteComment({ userId: currentUserId, role: currentUserRole }, comment);
 	// Odpowiedzi niosą tylko komentarze główne — pole istnieje wyłącznie w wątku.
 	const replies = "replies" in comment ? comment.replies : [];
 	const replyAllowed = isTopLevel && canAddReply(replies.length);
@@ -117,11 +120,13 @@ export function CommentItem({ comment, postId, currentUserId, currentUserRole }:
 						onMentionsChange={setReplyMentions}
 						currentUserId={currentUserId}
 						placeholder="Napisz odpowiedź... (@aby kogoś oznaczyć)"
-						maxLength={1000}
+						maxLength={MAX_COMMENT_LENGTH}
 						rows={2}
 					/>
 					<div className="flex items-center justify-between">
-						<span className="text-xs text-muted-foreground">{replyBody.length}/1000</span>
+						<span className="text-xs text-muted-foreground">
+							{replyBody.length}/{MAX_COMMENT_LENGTH}
+						</span>
 						<div className="flex gap-2">
 							<Button
 								variant="outline"

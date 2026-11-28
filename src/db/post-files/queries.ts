@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { and, eq, inArray, notInArray } from "drizzle-orm";
+import { firstRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
 import type { PostFileEntry, PostFileMeta } from "./schema";
 import { postFiles } from "./table";
@@ -21,21 +22,6 @@ export async function attachPostFiles(postId: string, files: PostFileMeta[]): Pr
 		);
 }
 
-/** Pliki jednego posta (kolejność = kolejność attachu) — kształt do renderu. */
-export async function listPostFiles(postId: string): Promise<PostFileEntry[]> {
-	const rows = await getDb()
-		.select({
-			id: postFiles.id,
-			key: postFiles.key,
-			name: postFiles.name,
-			size: postFiles.size,
-			mimeType: postFiles.mimeType,
-		})
-		.from(postFiles)
-		.where(eq(postFiles.postId, postId));
-	return rows;
-}
-
 /**
  * Pliki wielu postów w jednym zapytaniu (batch feedu/Biblioteki) — mapa
  * postId -> lista plików; posty bez plików nie mają klucza.
@@ -43,8 +29,8 @@ export async function listPostFiles(postId: string): Promise<PostFileEntry[]> {
 export async function listPostFilesByPostIds(
 	postIds: string[],
 ): Promise<Map<string, PostFileEntry[]>> {
-	const map = new Map<string, PostFileEntry[]>();
-	if (postIds.length === 0) return map;
+	const filesByPost = new Map<string, PostFileEntry[]>();
+	if (postIds.length === 0) return filesByPost;
 	const rows = await getDb()
 		.select({
 			id: postFiles.id,
@@ -56,12 +42,12 @@ export async function listPostFilesByPostIds(
 		})
 		.from(postFiles)
 		.where(inArray(postFiles.postId, postIds));
-	for (const row of rows) {
-		const list = map.get(row.postId) ?? [];
-		list.push({ id: row.id, key: row.key, name: row.name, size: row.size, mimeType: row.mimeType });
-		map.set(row.postId, list);
+	for (const { postId, ...file } of rows) {
+		const list = filesByPost.get(postId) ?? [];
+		list.push(file);
+		filesByPost.set(postId, list);
 	}
-	return map;
+	return filesByPost;
 }
 
 /** Jeden plik posta (z kluczem R2) — do endpointu pobierania. */
@@ -79,7 +65,8 @@ export async function getPostFile(
 		.from(postFiles)
 		.where(and(eq(postFiles.id, fileId), eq(postFiles.postId, postId)))
 		.limit(1);
-	return rows[0] ?? null;
+
+	return firstRow(rows);
 }
 
 /** Wiersze o podanych kluczach — pilnuje kluczy cudzych i już przyczepionych. */

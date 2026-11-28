@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Hono } from "hono";
-import { hashToken } from "@/db/identity/crypto";
 import { findUserByTokenHash } from "@/db/identity/queries";
 import { createSessionCookie } from "@/db/identity/session";
+import { sha256Hex } from "@/lib/crypto";
 import authRoute from "./auth";
 
 vi.mock("@/db/identity/queries", () => ({
@@ -50,7 +50,7 @@ describe("GET /app/u/:token", () => {
 
 		expect(res.status).toBe(302);
 		expect(res.headers.get("Location")).toBe("/app");
-		expect(mockFindUser).toHaveBeenCalledWith(await hashToken("some-token"));
+		expect(mockFindUser).toHaveBeenCalledWith(await sha256Hex("some-token"));
 		expect(mockCreateSession).toHaveBeenCalledWith(user, "test-secret");
 
 		const setCookie = res.headers.get("Set-Cookie") ?? "";

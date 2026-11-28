@@ -4,19 +4,6 @@ import { drizzle } from "drizzle-orm/neon-http";
 
 let db: ReturnType<typeof drizzle>;
 
-interface DbConfig {
-	host: string;
-	username: string;
-	password: string;
-}
-
-export function initDatabase(config: DbConfig) {
-	if (db) return db;
-	const connectionString = `postgres://${config.username}:${config.password}@${config.host}`;
-	db = drizzle(neon(connectionString));
-	return db;
-}
-
 /** Kształt wspólny dla `Env` Workera i `process.env` skryptów (DATABASE_*). */
 interface DbEnv {
 	DATABASE_HOST: string;
@@ -24,15 +11,15 @@ interface DbEnv {
 	DATABASE_PASSWORD: string;
 }
 
+/** Inicjalizuje singleton bazy (idempotentne) — woła się na początku każdego requestu/cronu. */
 export function initDatabaseFromEnv(env: DbEnv) {
-	return initDatabase({
-		host: env.DATABASE_HOST,
-		username: env.DATABASE_USERNAME,
-		password: env.DATABASE_PASSWORD,
-	});
+	if (db) return db;
+	const connectionString = `postgres://${env.DATABASE_USERNAME}:${env.DATABASE_PASSWORD}@${env.DATABASE_HOST}`;
+	db = drizzle(neon(connectionString));
+	return db;
 }
 
 export function getDb() {
-	if (!db) throw new Error("Database not initialized. Call initDatabase() first.");
+	if (!db) throw new Error("Database not initialized. Call initDatabaseFromEnv() first.");
 	return db;
 }

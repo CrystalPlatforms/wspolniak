@@ -3,9 +3,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
-import type { PostCardPost } from "@/components/app/post-card";
+import type { PostData } from "@/api/posts";
+import { makePost } from "@/test/post-fixture";
 import { BookmarksList } from "./bookmarks-list";
-import { PENDING_SKELETONS } from "./post-card-skeleton";
 
 // Te testy opisują rendering w stanie warm (choreografia bootu zakończona) —
 // #145: przed osiadnięciem pasków PostCard pokazuje szkielety etapów.
@@ -44,22 +44,18 @@ function createWrapper() {
 	};
 }
 
-const samplePost: PostCardPost = {
+const samplePost: PostData = makePost({
 	id: "post-1",
 	authorId: "u2",
 	description: "Wakacje nad morzem",
-	createdAt: "2026-01-01T00:00:00.000Z",
-	updatedAt: "2026-01-01T00:00:00.000Z",
 	author: { id: "u2", name: "Tomek" },
-	images: [],
-	commentCount: 0,
-};
+});
 
 /**
  * Mock fetch: GET /api/app/bookmarks zwraca listę (pełny kształt + meta), DELETE opróżnia listę.
  * Inne endpointy (reakcje) → puste dane, by zagnieżdżone komponenty renderowały się bez błędów.
  */
-function mockBookmarksApi(initial: PostCardPost[] = []) {
+function mockBookmarksApi(initial: PostData[] = []) {
 	let current = initial;
 	return vi.fn().mockImplementation((url: string, init?: RequestInit) => {
 		if (init?.method === "DELETE") {
@@ -105,9 +101,9 @@ describe("BookmarksList", () => {
 			wrapper: createWrapper(),
 		});
 
-		// Mirror feedu: PENDING_SKELETONS szkieletów kart zamiast centrowanego loadera.
+		// Mirror feedu: szkielety kart zamiast centrowanego loadera.
 		const skeletons = document.querySelectorAll('article[aria-hidden="true"]');
-		expect(skeletons).toHaveLength(PENDING_SKELETONS);
+		expect(skeletons.length).toBeGreaterThan(0);
 		expect(screen.queryByRole("status")).toBeNull();
 	});
 

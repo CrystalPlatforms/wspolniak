@@ -1,29 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { IconDots, IconPencil, IconTrash } from "@tabler/icons-react";
+import { IconPencil, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { apiErrorMessage } from "@/api/client";
 import { commentKeys, deleteComment, updateComment } from "@/api/comments";
 import { postKeys } from "@/api/posts";
+import { ActionsMenu, ActionsMenuItem } from "@/components/app/actions-menu";
+import { ConfirmDialog, DialogActionButton } from "@/components/app/confirm-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 import {
 	Dialog,
 	DialogContent,
-	DialogDescription,
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Loader } from "@/components/ui/loader";
 import { Textarea } from "@/components/ui/textarea";
+import { MAX_COMMENT_LENGTH } from "@/db/comments/schema";
 
 interface CommentActionsProps {
 	postId: string;
@@ -31,12 +26,12 @@ interface CommentActionsProps {
 	body: string;
 }
 
+/** Menu „..." komentarza: edycja w dialogu i usunięcie z potwierdzeniem. */
 export function CommentActions({ postId, commentId, body }: CommentActionsProps) {
 	const queryClient = useQueryClient();
 	const [editOpen, setEditOpen] = useState(false);
 	const [deleteOpen, setDeleteOpen] = useState(false);
 	const [editValue, setEditValue] = useState(body);
-	const deleteButtonRef = useRef<HTMLButtonElement>(null);
 
 	const editMutation = useMutation({
 		mutationFn: (newBody: string) => updateComment(postId, commentId, { body: newBody }),
@@ -70,38 +65,28 @@ export function CommentActions({ postId, commentId, body }: CommentActionsProps)
 
 	return (
 		<>
-			<DropdownMenu>
-				<DropdownMenuTrigger asChild>
-					<Button variant="ghost" size="icon" className="size-12 sm:size-16">
-						<IconDots className="size-6 sm:size-8" aria-hidden="true" />
-						<span className="sr-only">Opcje komentarza</span>
-					</Button>
-				</DropdownMenuTrigger>
-				<DropdownMenuContent align="end" side="top" className="min-w-48">
-					<DropdownMenuItem
-						onSelect={() => {
-							setEditValue(body);
-							editMutation.reset();
-							setEditOpen(true);
-						}}
-						className="py-3 sm:py-1.5 text-base sm:text-sm"
-					>
-						<IconPencil aria-hidden="true" />
-						Edytuj
-					</DropdownMenuItem>
-					<DropdownMenuItem
-						variant="destructive"
-						onSelect={() => {
-							deleteMutation.reset();
-							setDeleteOpen(true);
-						}}
-						className="py-3 sm:py-1.5 text-base sm:text-sm"
-					>
-						<IconTrash aria-hidden="true" />
-						Usuń
-					</DropdownMenuItem>
-				</DropdownMenuContent>
-			</DropdownMenu>
+			<ActionsMenu label="Opcje komentarza">
+				<ActionsMenuItem
+					icon={IconPencil}
+					onSelect={() => {
+						setEditValue(body);
+						editMutation.reset();
+						setEditOpen(true);
+					}}
+				>
+					Edytuj
+				</ActionsMenuItem>
+				<ActionsMenuItem
+					icon={IconTrash}
+					variant="destructive"
+					onSelect={() => {
+						deleteMutation.reset();
+						setDeleteOpen(true);
+					}}
+				>
+					Usuń
+				</ActionsMenuItem>
+			</ActionsMenu>
 
 			<Dialog open={editOpen} onOpenChange={setEditOpen}>
 				<DialogContent className="max-h-[90vh] overflow-y-auto">
@@ -116,67 +101,35 @@ export function CommentActions({ postId, commentId, body }: CommentActionsProps)
 					<Textarea
 						value={editValue}
 						onChange={(e) => setEditValue(e.target.value)}
-						maxLength={1000}
+						maxLength={MAX_COMMENT_LENGTH}
 						rows={3}
 					/>
 					<DialogFooter className="gap-2 sm:gap-0">
-						<Button
-							variant="outline"
-							onClick={() => setEditOpen(false)}
-							className="h-12 text-base sm:h-auto sm:text-sm flex-1 sm:flex-none"
-						>
+						<DialogActionButton variant="outline" onClick={() => setEditOpen(false)}>
 							Anuluj
-						</Button>
-						<Button
+						</DialogActionButton>
+						<DialogActionButton
 							onClick={() => editMutation.mutate(editValue)}
 							disabled={editMutation.isPending || !editValue.trim()}
-							className="h-12 text-base sm:h-auto sm:text-sm flex-1 sm:flex-none"
 						>
 							<Loader loading={editMutation.isPending} />
 							{editMutation.isPending ? "Zapisywanie..." : "Zapisz"}
-						</Button>
+						</DialogActionButton>
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
 
-			<Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-				<DialogContent
-					className="max-h-[90vh] overflow-y-auto"
-					onOpenAutoFocus={(e) => {
-						e.preventDefault();
-						deleteButtonRef.current?.focus();
-					}}
-				>
-					<DialogHeader>
-						<DialogTitle>Usuń komentarz</DialogTitle>
-						<DialogDescription>Czy na pewno chcesz usunąć ten komentarz?</DialogDescription>
-					</DialogHeader>
-					{deleteError && (
-						<Alert variant="destructive">
-							<AlertDescription>{deleteError}</AlertDescription>
-						</Alert>
-					)}
-					<DialogFooter className="gap-2 sm:gap-0">
-						<Button
-							variant="outline"
-							onClick={() => setDeleteOpen(false)}
-							className="h-12 text-base sm:h-auto sm:text-sm flex-1 sm:flex-none"
-						>
-							Anuluj
-						</Button>
-						<Button
-							ref={deleteButtonRef}
-							variant="destructive"
-							onClick={() => deleteMutation.mutate()}
-							disabled={deleteMutation.isPending}
-							className="h-12 text-base sm:h-auto sm:text-sm flex-1 sm:flex-none"
-						>
-							<Loader loading={deleteMutation.isPending} />
-							{deleteMutation.isPending ? "Usuwanie..." : "Usuń"}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
+			<ConfirmDialog
+				open={deleteOpen}
+				onOpenChange={setDeleteOpen}
+				title="Usuń komentarz"
+				description="Czy na pewno chcesz usunąć ten komentarz?"
+				error={deleteError}
+				confirmLabel="Usuń"
+				pendingLabel="Usuwanie..."
+				pending={deleteMutation.isPending}
+				onConfirm={() => deleteMutation.mutate()}
+			/>
 		</>
 	);
 }

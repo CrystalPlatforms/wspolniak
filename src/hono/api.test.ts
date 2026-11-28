@@ -8,10 +8,6 @@ vi.mock("@/db/push-subscriptions/queries", () => ({
 	deleteSubscriptionByEndpoint: vi.fn(),
 }));
 
-vi.mock("@/db/setup/queries", () => ({
-	isInstanceSetUp: vi.fn(),
-}));
-
 import { apiHono } from "./api";
 
 const env = {

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment node
 import { eq } from "drizzle-orm";
+import { UnexpectedResultError } from "@/core/errors";
+import { sha256Hex } from "@/lib/crypto";
 import { seedUser, setupTestDb, testDb } from "@/test/db";
-import { hashToken } from "./crypto";
 import {
 	createMember,
 	createUser,
@@ -53,7 +54,7 @@ describe("createMember", () => {
 		const { user, plaintextToken } = await createMember("Kasia");
 
 		expect(user.role).toBe("member");
-		expect(user.tokenHash).toBe(await hashToken(plaintextToken));
+		expect(user.tokenHash).toBe(await sha256Hex(plaintextToken));
 		expect(await findUserByTokenHash(user.tokenHash)).toEqual(user);
 	});
 });
@@ -83,8 +84,8 @@ describe("regenerateMemberToken", () => {
 		const { plaintextToken: newToken } = await regenerateMemberToken(user.id);
 
 		expect(newToken).not.toBe(oldToken);
-		expect(await findUserByTokenHash(await hashToken(oldToken))).toBeNull();
-		expect(await findUserByTokenHash(await hashToken(newToken))).toEqual(await storedUser(user.id));
+		expect(await findUserByTokenHash(await sha256Hex(oldToken))).toBeNull();
+		expect(await findUserByTokenHash(await sha256Hex(newToken))).toEqual(await storedUser(user.id));
 	});
 });
 
@@ -117,7 +118,7 @@ describe("updateMemberName", () => {
 	});
 
 	it("rejects when the user does not exist", async () => {
-		await expect(updateMemberName("u-nobody", "Ktoś")).rejects.toThrow(/update returned no rows/);
+		await expect(updateMemberName("u-nobody", "Ktoś")).rejects.toThrow(UnexpectedResultError);
 	});
 });
 

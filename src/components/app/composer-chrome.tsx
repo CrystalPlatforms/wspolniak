@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { IconArrowLeft, IconChartBar, IconMapPin, IconPaperclip } from "@tabler/icons-react";
-import { useRef } from "react";
-import type { VideoPublishProgress } from "@/components/app/use-publish-post";
+import { type FormEvent, type ReactNode, useRef } from "react";
+import { ComposerAttachmentsGrid } from "@/components/app/composer-image-grid";
+import type { LocationDraft } from "@/components/app/composer-location-section";
+import type { ComposerVideo } from "@/components/app/composer-rules";
+import { MAX_IMAGE_BYTES } from "@/components/app/composer-rules";
+import type { Mention } from "@/components/app/mention-input";
+import { OversizedImageDialog } from "@/components/app/oversized-image-dialog";
+import { PostDescriptionField } from "@/components/app/post-description-field";
+import type { ComposerAttachments } from "@/components/app/use-composer-attachments";
+import {
+	PUBLISH_BAR_DURATION_MS,
+	type VideoPublishProgress,
+} from "@/components/app/use-publish-post";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Loader } from "@/components/ui/loader";
 import type { ImageUploadProgress } from "@/images/upload";
@@ -163,14 +175,14 @@ export function ComposerToolbar({
 	);
 }
 
-interface ComposerSubmitButtonProps {
+export interface ComposerSubmitButtonProps {
 	isSubmitting: boolean;
 	canSubmit: boolean;
 	/** Postęp wgrywania wideo — label „Wideo 1/2 — 45%”. */
 	uploadProgress: VideoPublishProgress | null;
 	/** Postęp wgrywania zdjęć z realnych bajtów („Zdjęcie i/N — x%”) — issue #203. */
 	imageProgress: ImageUploadProgress | null;
-	/** Upload zdjęcia trwa dłużej niż 7 s (issue #199) — ostrzeżenie „wolne łącze”. */
+	/** Zmierzona przepustowość zdjęcia spadła poniżej progu wolnego łącza (issue #203) — ostrzeżenie, które nie blokuje wysyłki. */
 	isSlowUpload?: boolean;
 	/** Napis w spoczynku: „Opublikuj” albo „Zapisz zmiany”. */
 	idleLabel: string;
@@ -178,10 +190,15 @@ interface ComposerSubmitButtonProps {
 	busyLabel: string;
 }
 
+/** Postęp wysyłki, który forma dostaje z hooka publikacji/zapisu — wspólne dla obu formularzy. */
+export type ComposerProgressProps = Partial<
+	Pick<ComposerSubmitButtonProps, "uploadProgress" | "imageProgress" | "isSlowUpload">
+>;
+
 /**
  * Przycisk wysyłki kompozytora (publikacja i zapis edycji — #251): pasek
  * postępu, biały Loader i napis wg fazy (zdjęcia/wideo); nad przyciskiem, przy
- * wolnym łączu, ostrzeżenie, które nie blokujeje wysyłki.
+ * wolnym łączu, ostrzeżenie, które nie blokuje wysyłki.
  */
 export function ComposerSubmitButton({
 	isSubmitting,
@@ -211,9 +228,11 @@ export function ComposerSubmitButton({
 			>
 				{isSubmitting ? (
 					<>
+						{/* Czas animacji = PUBLISH_BAR_DURATION_MS (jedyne źródło), stąd styl inline zamiast klasy. */}
 						<span
 							aria-hidden
-							className="absolute inset-0 origin-left animate-[publish-indeterminate_7s_ease-out_forwards] bg-primary-foreground/20"
+							className="absolute inset-0 origin-left animate-[publish-indeterminate_ease-out_forwards] bg-primary-foreground/20"
+							style={{ animationDuration: `${PUBLISH_BAR_DURATION_MS}ms` }}
 						/>
 						{/* "Opatentowany" Loader — biały (inline style wygrywa z loader.css). */}
 						<Loader loading size={4} color="#FFFFFF" className="relative mr-2" />
@@ -230,5 +249,126 @@ export function ComposerSubmitButton({
 				</span>
 			</Button>
 		</>
+	);
+}
+
+interface ComposerLayoutProps {
+	title: string;
+	onBack?: () => void;
+	backLabel?: string;
+	onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+	description: {
+		value: string;
+		onChange: (value: string) => void;
+		onMentionsChange: (mentions: Mention[]) => void;
+	};
+	attachments: ComposerAttachments;
+	toolbar: Pick<ComposerToolbarProps, "onAddPoll" | "pollUnavailableReason" | "onAddLocation">;
+	/** Kafelki ankiety i położenia oraz ewentualna własna obsługa wideo (edycja: potwierdzenie usunięcia). */
+	grid: {
+		poll: { question: string } | null;
+		onEditPoll: () => void;
+		onRemovePoll?: () => void;
+		location: LocationDraft | null;
+		onEditLocation: () => void;
+		onRemoveLocation: () => void;
+		onRemoveVideo?: (video: ComposerVideo) => void;
+		onReorderVideos?: (keys: string[]) => void;
+	};
+	submit: ComposerSubmitButtonProps;
+	/** Dialogi formularza (ankieta, położenie, potwierdzenia) — nad przyciskiem wysyłki. */
+	children?: ReactNode;
+}
+
+/**
+ * Rama obu formularzy kompozytora (tworzenie i edycja, #251): nagłówek, alert
+ * z błędem, pole opisu, pasek dodawania, siatka załączników, dialog „za duże
+ * zdjęcie” i przycisk wysyłki. Forma dokłada tylko własne dialogi i decyzje
+ * przy wysyłce.
+ */
+export function ComposerLayout({
+	title,
+	onBack,
+	backLabel,
+	onSubmit,
+	description,
+	attachments,
+	toolbar,
+	grid,
+	submit,
+	children,
+}: ComposerLayoutProps) {
+	const { media, videos, files } = attachments;
+	const oversizedItem = media.find((item) => item.id === attachments.oversizedId) ?? null;
+	const showGrid =
+		media.length > 0 ||
+		videos.length > 0 ||
+		files.length > 0 ||
+		grid.poll !== null ||
+		grid.location !== null;
+
+	return (
+		<form onSubmit={onSubmit} className="space-y-4">
+			<ComposerHeader title={title} onBack={onBack} backLabel={backLabel} />
+
+			{attachments.error && (
+				<Alert variant="destructive">
+					<AlertDescription>{attachments.error}</AlertDescription>
+				</Alert>
+			)}
+
+			<div className="space-y-2">
+				<PostDescriptionField
+					value={description.value}
+					onChange={description.onChange}
+					onMentionsChange={description.onMentionsChange}
+				/>
+			</div>
+
+			<ComposerToolbar
+				onPickAttachments={attachments.pickAttachments}
+				onAddPoll={toolbar.onAddPoll}
+				pollUnavailableReason={toolbar.pollUnavailableReason}
+				onAddLocation={toolbar.onAddLocation}
+				disabled={submit.isSubmitting}
+			/>
+
+			{showGrid && (
+				<ComposerAttachmentsGrid
+					images={media}
+					onImagesChange={attachments.setMedia}
+					onOpenDetails={attachments.openOversized}
+					videos={videos}
+					onRemoveVideo={grid.onRemoveVideo ?? attachments.removeVideo}
+					onReorderVideos={grid.onReorderVideos}
+					files={files}
+					onRemoveFile={attachments.removeFile}
+					poll={grid.poll}
+					onEditPoll={grid.onEditPoll}
+					onRemovePoll={grid.onRemovePoll}
+					location={grid.location}
+					onEditLocation={grid.onEditLocation}
+					onRemoveLocation={grid.onRemoveLocation}
+				/>
+			)}
+
+			{children}
+
+			{/* Dialog "za duże zdjęcie" (issue #200): błąd + akcja zmniejszenia. */}
+			<OversizedImageDialog
+				file={oversizedItem?.file ?? null}
+				limitMb={MAX_IMAGE_BYTES / (1024 * 1024)}
+				open={oversizedItem !== null}
+				onOpenChange={(open) => {
+					if (!open) attachments.closeOversized();
+				}}
+				onShrunk={(shrunkFile) => {
+					if (oversizedItem) attachments.replaceMediaFile(oversizedItem.id, shrunkFile);
+					attachments.closeOversized();
+				}}
+			/>
+
+			<ComposerSubmitButton {...submit} />
+		</form>
 	);
 }

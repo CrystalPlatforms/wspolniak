@@ -2,6 +2,6 @@
 import { createServerFn } from "@tanstack/react-start";
 
 export const getMaintenanceState = createServerFn({ method: "GET" }).handler(async () => {
-	const { getMaintenanceConfig } = await import("@/db/instance/queries");
+	const { getMaintenanceConfig } = await import("@/db/instance");
 	return getMaintenanceConfig();
 });

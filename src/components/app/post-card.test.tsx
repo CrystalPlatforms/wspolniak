@@ -13,9 +13,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps, ReactElement } from "react";
+import type { PostData } from "@/api/posts";
 import { useBootSettled } from "@/core/boot-splash";
 import { installIntersectionObserverStub, lastStub } from "@/test/intersection-observer-stub";
-import { PostCard, type PostCardPost } from "./post-card";
+import { makePost as makePostData, makePostImage } from "@/test/post-fixture";
+import { PostCard } from "./post-card";
 
 vi.mock("@/core/boot-splash", () => ({
 	useBootSettled: vi.fn(),
@@ -59,27 +61,18 @@ vi.mock("@/components/video/youtube-post-player", () => ({
 
 const mockedSettled = vi.mocked(useBootSettled);
 
-const NOW = "2026-08-21T12:00:00.000Z";
-
-function makePost(overrides: Partial<PostCardPost> = {}): PostCardPost {
-	return {
-		id: "p1",
-		authorId: "a1",
-		description: "Opis posta",
-		createdAt: NOW,
-		updatedAt: NOW,
-		author: { id: "a1", name: "Babcia" },
+function makePost(overrides: Partial<PostData> = {}): PostData {
+	return makePostData({
 		images: [
-			{ id: "i1", postId: "p1", cfImageId: "img-1", displayOrder: 0, createdAt: NOW },
-			{ id: "i2", postId: "p1", cfImageId: "img-2", displayOrder: 1, createdAt: NOW },
+			makePostImage({ id: "i1", cfImageId: "img-1" }),
+			makePostImage({ id: "i2", cfImageId: "img-2", displayOrder: 1 }),
 		],
-		videos: [],
 		commentCount: 3,
 		...overrides,
-	};
+	});
 }
 
-function wrapCard(queryClient: QueryClient, post: PostCardPost): ReactElement {
+function wrapCard(queryClient: QueryClient, post: PostData): ReactElement {
 	return (
 		<QueryClientProvider client={queryClient}>
 			<PostCard post={post} imageAccountHash="hash" currentUserId="u1" currentUserRole="member" />
@@ -87,12 +80,12 @@ function wrapCard(queryClient: QueryClient, post: PostCardPost): ReactElement {
 	);
 }
 
-function renderCard(post: PostCardPost) {
+function renderCard(post: PostData) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const utils = render(wrapCard(queryClient, post));
 	return {
 		...utils,
-		rerenderCard: (next: PostCardPost) => utils.rerender(wrapCard(queryClient, next)),
+		rerenderCard: (next: PostData) => utils.rerender(wrapCard(queryClient, next)),
 	};
 }
 
@@ -240,15 +233,15 @@ describe("PostCard — choreografia odsłaniania (#145)", () => {
 		expect(screen.getByRole("button", { name: /odtwórz wideo wakacje/i })).toBeTruthy();
 	});
 
-	it("picker reakcji jest wyraźnie oddalony od przycisku komentarzy (reviza usera)", () => {
+	it("lightbox karty ma „Pobierz”, ale bez „Dodaj do albumu” (to tylko widok posta)", async () => {
 		mockedSettled.mockReturnValue(true);
-		renderCard(makePost({ images: [], videos: [] }));
+		renderCard(makePost());
 
-		// Kontener wiersza komentarze+reakcje (EmojiReactions ma data-slot) — odstęp gap-4.
-		const reactions = document.querySelector('[data-slot="emoji-reactions"]');
-		expect(reactions).not.toBeNull();
-		const row = reactions?.parentElement;
-		expect(row?.getAttribute("class")).toContain("gap-4");
+		fireEvent.click(screen.getAllByRole("img")[0]?.closest("button") as HTMLElement);
+
+		expect(await screen.findByRole("dialog")).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Pobierz zdjęcie" })).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Dodaj zdjęcie do albumu" })).toBeNull();
 	});
 
 	it("opis renderuje się przez lazy boundary markdown-text (#239)", async () => {

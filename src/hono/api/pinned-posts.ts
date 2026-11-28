@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { canPinPost } from "@/core/authorization";
 import { pinPost, unpinPost } from "@/db/pinned-posts";
-import { getPostById } from "@/db/posts/queries";
+import { getPostById } from "@/db/posts";
 import { createAuthedApi } from "@/hono/factory";
 import { forbidden, orNotFound } from "@/hono/http";
 

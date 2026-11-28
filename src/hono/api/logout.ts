@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { deleteCookie } from "hono/cookie";
-import { SESSION_COOKIE_NAME, sessionCookieOptions } from "@/db/identity/session";
+import { SESSION_COOKIE_NAME, sessionCookieOptions } from "@/db/identity";
 import { createHono } from "@/hono/factory";
 
 /** Wylogowanie: sesja to httpOnly cookie, więc kasowanie wymaga serwera.

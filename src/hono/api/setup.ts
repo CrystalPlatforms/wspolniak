@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { z } from "zod/v4";
-import { generateToken } from "@/db/identity/crypto";
-import { magicLinkPath } from "@/db/identity/magic-link";
-import { createUser } from "@/db/identity/queries";
-import { completeSetup, isSetupCompleted } from "@/db/instance/queries";
+import { z } from "zod";
+import { createUser, generateToken, magicLinkPath } from "@/db/identity";
+import { completeSetup, isSetupCompleted } from "@/db/instance";
 import { createHono, getOrigin } from "@/hono/factory";
 import { parseJson } from "@/hono/http";
 

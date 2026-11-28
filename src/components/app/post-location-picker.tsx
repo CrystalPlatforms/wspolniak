@@ -2,6 +2,7 @@
 import { IconCrosshair } from "@tabler/icons-react";
 import L from "leaflet";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { formatCoordinates } from "@/components/app/post-location";
 import { Loader } from "@/components/ui/loader";
 import "leaflet/dist/leaflet.css";
 
@@ -11,6 +12,7 @@ interface PostLocationPickerValue {
 }
 
 interface PostLocationPickerProps {
+	/** Pinezka = lustrzane odbicie `value`: null = mapa bez pinezki. */
 	value: PostLocationPickerValue | null;
 	onChange: (value: PostLocationPickerValue | null) => void;
 }
@@ -18,7 +20,7 @@ interface PostLocationPickerProps {
 /** Start mapy: centrum Polski — odbiorcy to rodzina w PL (PRD #240). */
 const POLAND_CENTER: [number, number] = [52.0, 19.5];
 const DEFAULT_ZOOM = 5;
-/** Zoom po "Użyj mojej lokalizacji" — poziom ulicy. */
+/** Zoom po "Użyj mojej lokalizacji" i przy pinezce z zapisanej lokalizacji — poziom ulicy. */
 const GEO_ZOOM = 15;
 
 /**
@@ -34,35 +36,40 @@ export default function PostLocationPicker({ value, onChange }: PostLocationPick
 	const markerRef = useRef<L.Marker | null>(null);
 	const [geoError, setGeoError] = useState<string | null>(null);
 	const [locating, setLocating] = useState(false);
-	// Refy utrzymują placeMarker i efekt stabilnymi: mapa montuje się dokładnie raz,
-	// a zmieniające się propsy (onChange, value startowe) są czytane przez ref.
+	// Ref utrzymuje placeMarker stabilnym: mapa montuje się dokładnie raz, a zmieniający
+	// się prop `onChange` (nowa funkcja co render rodzica) jest czytany przez ref.
 	const onChangeRef = useRef(onChange);
-	const initialValueRef = useRef(value);
 	useEffect(() => {
 		onChangeRef.current = onChange;
 	}, [onChange]);
 
-	/** Klik/GPS ustawia albo przesuwa JEDNĄ pinezkę. */
-	const placeMarker = useCallback((lat: number, lng: number) => {
+	const createMarker = useCallback((latlng: [number, number]) => {
 		const map = mapRef.current;
 		if (!map) return;
-		if (markerRef.current) {
-			markerRef.current.setLatLng([lat, lng]);
-		} else {
-			markerRef.current = L.marker([lat, lng], {
-				// divIcon z wbudowanym stylem — domyślny PNG Leafleta gubi się pod bundlerem.
-				icon: L.divIcon({
-					className: "",
-					html: '<div style="width:18px;height:18px;border-radius:9999px;background:#dc2626;border:3px solid white;box-shadow:0 1px 4px rgba(0,0,0,0.4)"></div>',
-					iconSize: [18, 18],
-					iconAnchor: [9, 9],
-				}),
-			}).addTo(map);
-		}
-		onChangeRef.current({ lat, lng });
-		setGeoError(null);
+		markerRef.current = L.marker(latlng, {
+			// divIcon z wbudowanym stylem — domyślny PNG Leafleta gubi się pod bundlerem.
+			icon: L.divIcon({
+				className: "",
+				html: '<div style="width:18px;height:18px;border-radius:9999px;background:#dc2626;border:3px solid white;box-shadow:0 1px 4px rgba(0,0,0,0.4)"></div>',
+				iconSize: [18, 18],
+				iconAnchor: [9, 9],
+			}),
+		}).addTo(map);
 	}, []);
 
+	/** Klik/GPS ustawia albo przesuwa JEDNĄ pinezkę i zgłasza współrzędne rodzicowi. */
+	const placeMarker = useCallback(
+		(lat: number, lng: number) => {
+			const latlng: [number, number] = [lat, lng];
+			if (markerRef.current) markerRef.current.setLatLng(latlng);
+			else createMarker(latlng);
+			onChangeRef.current({ lat, lng });
+			setGeoError(null);
+		},
+		[createMarker],
+	);
+
+	// Mapa powstaje raz; pozycja pinezki idzie za `value` (efekt niżej).
 	useEffect(() => {
 		const container = containerRef.current;
 		if (!container) return;
@@ -76,20 +83,37 @@ export default function PostLocationPicker({ value, onChange }: PostLocationPick
 		map.on("click", (event: L.LeafletMouseEvent) => {
 			placeMarker(event.latlng.lat, event.latlng.lng);
 		});
-		// ref ustawiam PRZED przywróceniem pinezki (placeMarker czyta mapRef).
+		// ref ustawiam PRZED efektem `value` z tego samego commitu (czyta mapRef).
 		mapRef.current = map;
-		// Przywróć pinezkę z zapisanej lokalizacji (edycja posta) — tylko przy montażu.
-		const initial = initialValueRef.current;
-		if (initial) {
-			map.setView([initial.lat, initial.lng], GEO_ZOOM);
-			placeMarker(initial.lat, initial.lng);
-		}
 		return () => {
 			map.remove();
 			mapRef.current = null;
 			markerRef.current = null;
 		};
 	}, [placeMarker]);
+
+	// Pinezka = odbicie `value`: nowe współrzędne ją przesuwają, wyczyszczenie value
+	// przez rodzica ją zdejmuje. Pierwsza pinezka z propsów (edycja posta) centruje mapę.
+	useEffect(() => {
+		const map = mapRef.current;
+		if (!map) return;
+		const marker = markerRef.current;
+		if (!value) {
+			if (marker) {
+				map.removeLayer(marker);
+				markerRef.current = null;
+			}
+			return;
+		}
+		const latlng: [number, number] = [value.lat, value.lng];
+		if (marker) {
+			const current = marker.getLatLng();
+			if (current.lat !== value.lat || current.lng !== value.lng) marker.setLatLng(latlng);
+			return;
+		}
+		createMarker(latlng);
+		map.setView(latlng, GEO_ZOOM);
+	}, [value, createMarker]);
 
 	function useMyLocation() {
 		if (!("geolocation" in navigator)) {
@@ -144,7 +168,7 @@ export default function PostLocationPicker({ value, onChange }: PostLocationPick
 			) : null}
 			{value ? (
 				<p data-pin-coords className="text-xs tabular-nums text-muted-foreground">
-					{value.lat.toFixed(5)}, {value.lng.toFixed(5)}
+					{formatCoordinates(value)}
 				</p>
 			) : null}
 		</div>

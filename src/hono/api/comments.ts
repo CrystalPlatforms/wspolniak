@@ -6,16 +6,17 @@ import {
 	type Comment,
 	countRepliesByComment,
 	createComment,
-	createReply,
+	createCommentSchema,
+	createReplySchema,
 	getCommentById,
 	listCommentsByPost,
 	MAX_REPLIES_PER_COMMENT,
 	softDeleteComment,
 	updateCommentBody,
-} from "@/db/comments/queries";
-import { createCommentSchema, createReplySchema, updateCommentSchema } from "@/db/comments/schema";
-import { createMentions } from "@/db/mentions/queries";
-import { getPostById } from "@/db/posts/queries";
+	updateCommentSchema,
+} from "@/db/comments";
+import { createMentions } from "@/db/mentions";
+import { getPostById } from "@/db/posts";
 import { createAuthedApi } from "@/hono/factory";
 import { forbidden, orNotFound, parseJson } from "@/hono/http";
 
@@ -66,7 +67,7 @@ commentsEndpoint.post("/:postId/comments/:commentId/replies", async (c) => {
 
 	const data = await parseJson(c, createReplySchema);
 
-	const reply = await createReply({
+	const reply = await createComment({
 		postId,
 		parentId: commentId,
 		authorId: user.userId,

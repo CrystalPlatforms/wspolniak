@@ -2,9 +2,8 @@
 // Video v2 F3 (#197): edycja dodaje wideo tak jak kompozytor (#251: przez
 // „Dodaj załączniki”, tytuł z nazwy pliku, kafelek w siatce), istniejące i nowe
 // wideo da się przestawiać przeciąganiem, × na istniejącym wymaga potwierdzenia
-// i woła onVideoDelete DOKŁADNIE RAZ (YouTube delete po stronie route,
-// fire-and-forget). Zapis wysyła videoPlan — existing 1:1, kolejność listy =
-// kolejność odtwarzania.
+// (YouTube delete robi serwer przy zapisie, nie klient). onSubmit oddaje listę
+// wideo 1:1 — kolejność listy = kolejność odtwarzania.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
@@ -16,9 +15,8 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
-import { afterEach, vi } from "vitest";
 import type { PostVideoEntry } from "@/db/posts/schema";
-import { EditPostForm } from "./edit-post-form";
+import { EditPostForm, type EditPostSubmitInput } from "./edit-post-form";
 
 function render(ui: ReactElement, options?: Parameters<typeof rtlRender>[1]) {
 	return rtlRender(ui, { wrapper, ...options });
@@ -56,7 +54,6 @@ describe("EditPostForm — Video v2 F3 (#197)", () => {
 	it("renders the add-video flow and existing videos together (us story 12)", () => {
 		const { container } = render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -73,19 +70,16 @@ describe("EditPostForm — Video v2 F3 (#197)", () => {
 		expect(container.querySelector("img[src*='i.ytimg.com/vi/yt-1']")).not.toBeNull();
 	});
 
-	it("removing an existing video requires confirmation and fires onVideoDelete exactly once (us stories 13–14)", async () => {
-		const onVideoDelete = vi.fn();
-		const onSubmit = vi.fn();
+	it("removing an existing video requires confirmation; confirming drops it from the list (us stories 13–14)", async () => {
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
 		const user = userEvent.setup();
 		render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[]}
 				imageAccountHash="hash"
 				initialVideos={[makeVideo("yt-1")]}
 				onSubmit={onSubmit}
-				onVideoDelete={onVideoDelete}
 				isSubmitting={false}
 			/>,
 		);
@@ -95,21 +89,20 @@ describe("EditPostForm — Video v2 F3 (#197)", () => {
 
 		// Anuluj — nic się nie dzieje.
 		await user.click(screen.getByRole("button", { name: /anuluj/i }));
-		expect(onVideoDelete).not.toHaveBeenCalled();
+		expect(screen.getByText("Pierwszy")).toBeDefined();
 
-		// Ponownie → Usuń — delete dokładnie raz.
+		// Ponownie → Usuń — wideo znika z listy (YouTube usuwa serwer przy zapisie).
 		await user.click(screen.getByRole("button", { name: /usuń wideo/i }));
 		await user.click(screen.getByRole("button", { name: /^usuń$/i }));
-		expect(onVideoDelete).toHaveBeenCalledExactlyOnceWith("yt-1");
 		expect(screen.queryByText("Pierwszy")).toBeNull();
+		expect(onSubmit).not.toHaveBeenCalled();
 	});
 
-	it("submits the video plan preserving list order (existing 1:1)", async () => {
-		const onSubmit = vi.fn();
+	it("submits the video list preserving order (existing entries 1:1)", async () => {
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
 		const user = userEvent.setup();
 		render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -123,9 +116,9 @@ describe("EditPostForm — Video v2 F3 (#197)", () => {
 
 		expect(onSubmit).toHaveBeenCalledWith(
 			expect.objectContaining({
-				videoPlan: [
-					{ kind: "existing", entry: makeVideo("yt-2") },
-					{ kind: "existing", entry: makeVideo("yt-1") },
+				videos: [
+					{ kind: "existing", key: "yt-2", entry: makeVideo("yt-2") },
+					{ kind: "existing", key: "yt-1", entry: makeVideo("yt-1") },
 				],
 			}),
 		);
@@ -138,10 +131,9 @@ describe("EditPostForm — za duże zdjęcie (issue #200)", () => {
 	}
 
 	function renderForm() {
-		const onSubmit = vi.fn((_data: { files: File[] }) => {});
+		const onSubmit = vi.fn((_data: EditPostSubmitInput) => {});
 		render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -208,8 +200,9 @@ describe("EditPostForm — za duże zdjęcie (issue #200)", () => {
 
 		expect(onSubmit).toHaveBeenCalledTimes(1);
 		const submitted = onSubmit.mock.calls[0]?.[0];
-		expect(submitted?.files).toHaveLength(1);
-		expect(submitted?.files[0]?.size).toBe(400 * 1024);
+		const imageFiles = submitted?.media.flatMap((item) => (item.file ? [item.file] : []));
+		expect(imageFiles).toHaveLength(1);
+		expect(imageFiles[0]?.size).toBe(400 * 1024);
 	});
 
 	it("limit to 19 MB — 18 MB przechodzi bez flagi, 20 MB jest oflagowane", async () => {
@@ -234,10 +227,9 @@ describe("EditPostForm — limit mediów (#250)", () => {
 	}
 
 	function renderForm() {
-		const onSubmit = vi.fn((_data: { files: File[] }) => {});
+		const onSubmit = vi.fn((_data: EditPostSubmitInput) => {});
 		const view = render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -278,7 +270,6 @@ describe("EditPostForm — ankieta read-only (#241)", () => {
 		const user = userEvent.setup();
 		const { container } = render(
 			<EditPostForm
-				postId="post-1"
 				description="Opis"
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -311,7 +302,6 @@ describe("EditPostForm — ankieta read-only (#241)", () => {
 	it("bez ankiety sekcja read-only nie renderuje się", () => {
 		render(
 			<EditPostForm
-				postId="post-1"
 				description="Opis"
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -339,7 +329,6 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 		const user = userEvent.setup();
 		render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -357,7 +346,6 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 	it("jedna wybierarka jak w kompozytorze: bez filtra typów, wiele plików, podpowiedź limitu", () => {
 		const { container } = render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -377,7 +365,6 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 	it("wybór z „Dodaj załączniki” dzieli się po typie: zdjęcie, wideo i plik jako kafelki w jednej siatce", async () => {
 		const { container } = render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -411,7 +398,6 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 		const user = userEvent.setup();
 		render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -438,10 +424,9 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 
 	// Plan zapisu (kształt onSubmit bez zmian względem dawnej edycji): istniejące
 	// rzeczy posta idą 1:1, dopóki user ich nie ruszy.
-	function renderFullPost(onSubmit = vi.fn()) {
+	function renderFullPost(onSubmit = vi.fn<(data: EditPostSubmitInput) => void>()) {
 		return render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[
 					{ id: "img-1", cfImageId: "cf-1" },
@@ -471,8 +456,8 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 		expect(screen.getByRole("button", { name: "Edytuj położenie: Domek babci" })).toBeDefined();
 	});
 
-	it("zapis bez zmian zostawia wszystko jak było", async () => {
-		const onSubmit = vi.fn();
+	it("zapis bez zmian oddaje stan posta 1:1, lokalizacja nietknięta", async () => {
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
 		renderFullPost(onSubmit);
 
 		await userEvent.setup().click(screen.getByRole("button", { name: /zapisz zmiany/i }));
@@ -480,20 +465,28 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 		expect(onSubmit).toHaveBeenCalledTimes(1);
 		expect(onSubmit).toHaveBeenCalledWith({
 			description: "hello",
-			files: [],
-			removedImageIds: [],
-			imageOrder: ["img-1", "img-2"],
-			videoPlan: [{ kind: "existing", entry: makeVideo("yt-1") }],
 			mentions: [],
+			media: [
+				expect.objectContaining({ id: "img-1", existingId: "img-1" }),
+				expect.objectContaining({ id: "img-2", existingId: "img-2" }),
+			],
+			videos: [{ kind: "existing", key: "yt-1", entry: makeVideo("yt-1") }],
+			files: [
+				{
+					kind: "existing",
+					id: "f1",
+					key: "k1",
+					name: "dokument.pdf",
+					size: 10,
+					mimeType: "application/pdf",
+				},
+			],
 			location: undefined,
-			keptFiles: [{ key: "k1", name: "dokument.pdf", size: 10, mimeType: "application/pdf" }],
-			newPostFiles: [],
-			filesDirty: false,
 		});
 	});
 
 	it("krzyżyki planują usunięcie zdjęcia, pliku i położenia", async () => {
-		const onSubmit = vi.fn();
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
 		renderFullPost(onSubmit);
 		const user = userEvent.setup();
 
@@ -502,23 +495,31 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 		await user.click(screen.getByRole("button", { name: "Usuń Domek babci" }));
 		await user.click(screen.getByRole("button", { name: /zapisz zmiany/i }));
 
-		expect(onSubmit).toHaveBeenCalledWith(
-			expect.objectContaining({
-				removedImageIds: ["img-1"],
-				imageOrder: ["img-2"],
-				location: null,
-				keptFiles: [],
-				filesDirty: true,
-			}),
-		);
+		expect(onSubmit).toHaveBeenCalledTimes(1);
+		const submitted = onSubmit.mock.calls[0]?.[0];
+		expect(submitted?.media.map((item) => item.existingId)).toEqual(["img-2"]);
+		expect(submitted?.files).toEqual([]);
+		expect(submitted?.location).toBeNull();
 		// kafelki zniknęły z siatki
 		expect(screen.getAllByRole("img", { name: /podgląd/i })).toHaveLength(1);
 		expect(screen.queryByText("dokument.pdf")).toBeNull();
 		expect(screen.queryByRole("button", { name: /edytuj położenie/i })).toBeNull();
 	});
 
+	it("zmiana lokalizacji bez zapisu dialogu nie oznacza jej jako dotkniętej", async () => {
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
+		const user = userEvent.setup();
+		renderFullPost(onSubmit);
+
+		await user.click(screen.getByRole("button", { name: /edytuj położenie/i }));
+		await user.click(await screen.findByRole("button", { name: /anuluj/i }));
+		await user.click(screen.getByRole("button", { name: /zapisz zmiany/i }));
+
+		expect(onSubmit.mock.calls[0]?.[0]?.location).toBeUndefined();
+	});
+
 	it("nowo wybrane rzeczy trafiają do planu zapisu: zdjęcie, wideo (tytuł z nazwy pliku) i plik", async () => {
-		const onSubmit = vi.fn();
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
 		const { container } = renderFullPost(onSubmit);
 		const input = container.querySelector("input[type='file']") as HTMLInputElement;
 		const photo = new File(["x"], "fotka.jpg", { type: "image/jpeg" });
@@ -528,18 +529,28 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 		await userEvent.setup().upload(input, [photo, video, pdf]);
 		await userEvent.setup().click(screen.getByRole("button", { name: /zapisz zmiany/i }));
 
-		expect(onSubmit).toHaveBeenCalledWith(
-			expect.objectContaining({
-				files: [photo],
-				videoPlan: [
-					{ kind: "existing", entry: makeVideo("yt-1") },
-					{ kind: "pending", file: video, title: "kotek" },
-				],
-				keptFiles: [{ key: "k1", name: "dokument.pdf", size: 10, mimeType: "application/pdf" }],
-				newPostFiles: [pdf],
-				filesDirty: true,
-			}),
-		);
+		expect(onSubmit).toHaveBeenCalledTimes(1);
+		const submitted = onSubmit.mock.calls[0]?.[0];
+		expect(submitted?.media.map((item) => item.file ?? item.existingId)).toEqual([
+			"img-1",
+			"img-2",
+			photo,
+		]);
+		expect(submitted?.videos).toEqual([
+			{ kind: "existing", key: "yt-1", entry: makeVideo("yt-1") },
+			expect.objectContaining({ kind: "pending", file: video, title: "kotek" }),
+		]);
+		expect(submitted?.files).toEqual([
+			{
+				kind: "existing",
+				id: "f1",
+				key: "k1",
+				name: "dokument.pdf",
+				size: 10,
+				mimeType: "application/pdf",
+			},
+			expect.objectContaining({ kind: "new", file: pdf }),
+		]);
 	});
 
 	/**
@@ -603,10 +614,9 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 
 	// Decyzja usera: edycja zachowuje przeciąganie wideo (kolejność odtwarzania).
 	it("kafelki wideo można przestawiać przeciąganiem — nowa kolejność trafia do planu zapisu", async () => {
-		const onSubmit = vi.fn();
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
 		const { container } = render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -624,19 +634,18 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 
 		expect(onSubmit).toHaveBeenCalledWith(
 			expect.objectContaining({
-				videoPlan: [
-					{ kind: "existing", entry: makeVideo("yt-2") },
-					{ kind: "existing", entry: makeVideo("yt-1") },
+				videos: [
+					{ kind: "existing", key: "yt-2", entry: makeVideo("yt-2") },
+					{ kind: "existing", key: "yt-1", entry: makeVideo("yt-1") },
 				],
 			}),
 		);
 	});
 
 	it("istniejące zdjęcia można przestawiać — nowa kolejność trafia do imageOrder", async () => {
-		const onSubmit = vi.fn();
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
 		const { container } = render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[
 					{ id: "img-1", cfImageId: "cf-1" },
@@ -662,21 +671,19 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 			"https://imagedelivery.net/hash/cf-1/thumbnail",
 		]);
 
-		// …i trafia do planu zapisu
+		// …i trafia do stanu zapisu
 		await userEvent.click(screen.getByRole("button", { name: /zapisz zmiany/i }));
-		expect(onSubmit).toHaveBeenCalledWith(
-			expect.objectContaining({ imageOrder: ["img-2", "img-1"], removedImageIds: [] }),
-		);
+		const submitted = onSubmit.mock.calls[0]?.[0];
+		expect(submitted?.media.map((item) => item.existingId)).toEqual(["img-2", "img-1"]);
 	});
 
 	// Alternatywa klawiaturowa dla przeciągania (dostępność: gest nie może być
 	// jedyną drogą): Enter na kafelku z fokusem startuje przestawianie, strzałka
 	// przesuwa, Enter potwierdza.
 	it("kafelki da się przestawić klawiaturą: Enter, strzałka w prawo, Enter", async () => {
-		const onSubmit = vi.fn();
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
 		const { container } = render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -699,9 +706,9 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 		await userEvent.click(screen.getByRole("button", { name: /zapisz zmiany/i }));
 		expect(onSubmit).toHaveBeenCalledWith(
 			expect.objectContaining({
-				videoPlan: [
-					{ kind: "existing", entry: makeVideo("yt-2") },
-					{ kind: "existing", entry: makeVideo("yt-1") },
+				videos: [
+					{ kind: "existing", key: "yt-2", entry: makeVideo("yt-2") },
+					{ kind: "existing", key: "yt-1", entry: makeVideo("yt-1") },
 				],
 			}),
 		);
@@ -713,7 +720,6 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 	// bez min. 7 s jak przy publikacji (to strona edycji decyduje, nie forma).
 	// `isSubmitting` i postęp dochodzą w każdym renderze z osobna.
 	const submitProps: Omit<ComponentProps<typeof EditPostForm>, "isSubmitting"> = {
-		postId: "p1",
 		description: "hello",
 		existingImages: [],
 		imageAccountHash: "hash",
@@ -768,10 +774,9 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 	const pdf = { id: "f1", key: "k1", name: "dokument.pdf", size: 10, mimeType: "application/pdf" };
 
 	it("post z samymi plikami da się zapisać — przycisk jest aktywny, jak przy tworzeniu", async () => {
-		const onSubmit = vi.fn();
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
 		render(
 			<EditPostForm
-				postId="p1"
 				description=""
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -788,10 +793,9 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 	});
 
 	it("post z samą ankietą i położeniem da się zapisać", async () => {
-		const onSubmit = vi.fn();
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
 		render(
 			<EditPostForm
-				postId="p1"
 				description=""
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -809,10 +813,9 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 	});
 
 	it("pusty post daje ten sam komunikat co kompozytor", () => {
-		const onSubmit = vi.fn();
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
 		const { container } = render(
 			<EditPostForm
-				postId="p1"
 				description=""
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -830,10 +833,9 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 	});
 
 	it("za długi opis daje ten sam komunikat co kompozytor", async () => {
-		const onSubmit = vi.fn();
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
 		render(
 			<EditPostForm
-				postId="p1"
 				description={"a".repeat(2001)}
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -851,10 +853,9 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 	});
 
 	it("za duże zdjęcie daje ten sam komunikat co kompozytor", async () => {
-		const onSubmit = vi.fn();
+		const onSubmit = vi.fn<(data: EditPostSubmitInput) => void>();
 		const { container } = render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[]}
 				imageAccountHash="hash"
@@ -884,7 +885,6 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 	it("11. zdjęcie, 6. wideo i 6. plik są odrzucane, gdy post ma już pełne limity", async () => {
 		const { container } = render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={Array.from({ length: 10 }, (_, i) => ({
 					id: `img-${i}`,
@@ -926,7 +926,6 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 	it("plik inny niż zdjęcie powyżej 19 MB jest odrzucany z komunikatem o limicie", async () => {
 		const { container } = render(
 			<EditPostForm
-				postId="p1"
 				description="hello"
 				existingImages={[]}
 				imageAccountHash="hash"

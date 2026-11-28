@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { IconRefresh } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
+import { cn } from "@/lib/utils";
 
 interface PullToRefreshProps {
 	onRefresh: () => Promise<unknown> | unknown;
@@ -83,12 +84,6 @@ export function PullToRefresh({ onRefresh, children }: PullToRefreshProps) {
 	return (
 		<div ref={containerRef} className="relative min-h-screen">
 			{/* Pull indicator */}
-			<style>{`
-				@keyframes spin {
-					from { transform: rotate(0deg); }
-					to { transform: rotate(360deg); }
-				}
-			`}</style>
 			<div
 				className="fixed left-0 right-0 top-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm transition-transform duration-200 ease-out sm:hidden"
 				style={{
@@ -104,12 +99,10 @@ export function PullToRefresh({ onRefresh, children }: PullToRefreshProps) {
 						transform: progress >= 1 ? "scale(1.1)" : `scale(${0.8 + progress * 0.2})`,
 					}}
 				>
+					{/* Odświeżanie: kręci się (animate-spin); przeciąganie: kąt rośnie z dystansem. */}
 					<IconRefresh
-						className="h-5 w-5"
-						style={{
-							animation: isRefreshing ? "spin 1s linear infinite" : undefined,
-							transform: `rotate(${pullDistance * 2}deg)`,
-						}}
+						className={cn("h-5 w-5", isRefreshing && "animate-spin")}
+						style={isRefreshing ? undefined : { transform: `rotate(${pullDistance * 2}deg)` }}
 						aria-hidden="true"
 					/>
 					{pullDistance > TRIGGER_THRESHOLD && !isRefreshing && (

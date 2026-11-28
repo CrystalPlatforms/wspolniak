@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { IconPencil, IconTrash } from "@tabler/icons-react";
+import type { CalendarEventDTO } from "@/api/calendar";
 
 /** Miesiące w dopełniaczu — „1 stycznia", „15 marca" (#163). */
 const MONTHS_PL_GENITIVE = [
@@ -21,14 +22,6 @@ const MONTHS_PL_GENITIVE = [
 export function formatEventDate(day: number, month: number): string {
 	const monthName = MONTHS_PL_GENITIVE[month - 1] ?? "";
 	return `${day} ${monthName}`.trim();
-}
-
-export interface CalendarEventDTO {
-	id: string;
-	title: string;
-	description: string | null;
-	day: number;
-	month: number;
 }
 
 interface CalendarGridProps {

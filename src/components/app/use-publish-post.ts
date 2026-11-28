@@ -2,11 +2,13 @@
 
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useState } from "react";
-import { ApiError } from "@/api/client";
+import { useCallback } from "react";
+import { ApiError, apiErrorFromResponse } from "@/api/client";
 import { uploadPostFile } from "@/api/post-files";
 import { postKeys, postsUrl } from "@/api/posts";
+import type { ComposerVideo, PendingVideo } from "@/components/app/composer-rules";
 import type { Mention } from "@/components/app/mention-input";
+import { useComposerSubmitState } from "@/components/app/use-composer-submit-state";
 import { runVideoUpload, VideoUploadHttpError } from "@/components/video/use-video-upload";
 import type { PostFileMeta } from "@/db/post-files/schema";
 import {
@@ -21,17 +23,12 @@ import {
 	uploadImages,
 } from "@/images/upload";
 
-/** Wideo oczekujące na upload przy publikacji (z kompozytora). */
-interface PublishVideoInput {
-	file: File;
-	title: string;
-}
-
 /** Wejście publikacji posta (tekst + pliki + wideo + wzmianki + ankieta #241). */
 export interface PublishPostInput {
 	description: string | null;
 	files: File[];
-	pendingVideos: PublishVideoInput[];
+	/** Wideo z kompozytora czekające na upload do YouTube. */
+	pendingVideos: PendingVideo[];
 	mentions: Mention[];
 	/** Ankieta walidowana schematem wysyłki; null/undefined = bez ankiety. */
 	poll?: { question: string; options: string[] } | null;
@@ -49,9 +46,9 @@ export interface VideoPublishProgress {
 }
 
 /**
- * Czas wypełniania paska postępu (ms). MUSI zgadzać się z animacją `7s` klasy
- * `animate-[publish-indeterminate_7s_ease-out_forwards]` w `composer-chrome.tsx`.
- * Pasek ma dojść do 100% zanim nawigujemy do feedu.
+ * Czas wypełniania paska postępu (ms). Jedyne źródło tej wartości: animacja
+ * paska w `composer-chrome.tsx` i toast o wideo w `use-video-published-toast.ts`
+ * czytają ją stąd. Pasek ma dojść do 100% zanim nawigujemy do feedu.
  */
 export const PUBLISH_BAR_DURATION_MS = 7000;
 
@@ -65,7 +62,7 @@ export interface RunPublishFlowOptions {
 	onUploadProgress?: (p: VideoPublishProgress) => void;
 	/**
 	 * Ostrzeżenie „wolne łącze" (issue #203): mierzone z realnej przepustowości
-	 * transferu (< 100 KB/s po 2 s) — wołane per plik, NIE przerywa uploadu.
+	 * transferu, wołane per plik, NIE przerywa uploadu.
 	 */
 	onSlowUpload?: (fileName: string) => void;
 	/** Postęp uploadu zdjęć z realnych bajtów („Zdjęcie i/N — x") — issue #203. */
@@ -78,9 +75,9 @@ export interface RunPublishFlowOptions {
 
 /**
  * Upload plików posta (#243): po jednym multipart POST na plik do R2, kolejność
- * zachowana (jak plan wideo). Zwraca metadane do pola `files` create/PATCH.
+ * zachowana. Zwraca metadane do pola `files` create/PATCH.
  */
-export async function uploadPostFilesForCreate(files: File[]): Promise<PostFileMeta[]> {
+export async function uploadPostFiles(files: File[]): Promise<PostFileMeta[]> {
 	const metas: PostFileMeta[] = [];
 	for (const file of files) {
 		try {
@@ -112,24 +109,15 @@ export class VideoNotConnectedError extends Error {
 }
 
 /**
- * Element planu wideo — `existing` idzie 1:1 (round-trip), `pending` zostaje
- * wgryty przed zapisem. Kolejność planu = kolejność odtwarzania w poście (F3).
- */
-export type VideoPlanEntry =
-	| { kind: "existing"; entry: PostVideoEntry }
-	| { kind: "pending"; file: File; title: string };
-
-/**
- * Realizuje plan wideo: wgrywa wpisy `pending` SEKWENCYJNIE (postęp per wideo),
- * `existing` przepuszcza 1:1. Zwraca wpisy `videos` w kolejności planu.
- * 503 z upload-session = YouTube niepołączony → VideoNotConnectedError.
+ * Realizuje listę wideo kompozytora: wpisy `existing` przechodzą 1:1, `pending`
+ * wgrywa SEKWENCYJNIE (postęp per wideo). Zwraca wpisy `videos` w kolejności
+ * listy. 503 z upload-session = YouTube niepołączony → VideoNotConnectedError.
  */
 export async function uploadVideoPlan(
-	plan: VideoPlanEntry[],
+	plan: ComposerVideo[],
 	onProgress: (p: VideoPublishProgress) => void,
-	uploadVideoFn?: typeof runVideoUpload,
+	uploadVideoFn: typeof runVideoUpload = runVideoUpload,
 ): Promise<PostVideoEntry[]> {
-	const upload = uploadVideoFn ?? runVideoUpload;
 	const entries: PostVideoEntry[] = [];
 	for (const [index, item] of plan.entries()) {
 		if (item.kind === "existing") {
@@ -140,7 +128,7 @@ export async function uploadVideoPlan(
 		// zanim pierwszy chunk (do 16 MiB) dotrze przez proxy do YouTube.
 		onProgress({ videoIndex: index, total: plan.length, percent: 0 });
 		try {
-			const uploaded = await upload(
+			const uploaded = await uploadVideoFn(
 				{ file: item.file, title: item.title, description: null },
 				(p) => {
 					const percent =
@@ -164,23 +152,6 @@ export async function uploadVideoPlan(
 }
 
 /**
- * Wgrywa pending wideo SEKWENCYJNIE (kolejność = kolejność odtwarzania) i zwraca
- * wpisy `videos` do osadzenia w poście. 503 z upload-session = YouTube
- * niepołączony → VideoNotConnectedError.
- */
-async function uploadPendingVideos(
-	videos: PublishVideoInput[],
-	onProgress: (p: VideoPublishProgress) => void,
-	uploadVideoFn?: typeof runVideoUpload,
-): Promise<PostVideoEntry[]> {
-	return uploadVideoPlan(
-		videos.map((v) => ({ kind: "pending" as const, file: v.file, title: v.title })),
-		onProgress,
-		uploadVideoFn,
-	);
-}
-
-/**
  * Pełny lifecycle publikacji (deep module, testowalny bez Reacta):
  * 1. `createPost` (upload zdjęć + create) — jedyna granica sieci.
  * 2. `refetchQueries` feedu — post musi być w cache, żeby po nawigacji był widoczny od razu.
@@ -197,10 +168,10 @@ export async function runPublishFlow(options: RunPublishFlowOptions): Promise<vo
 				onSlowLink: options.onSlowUpload,
 				onImageProgress: options.onImageProgress,
 			}));
-	const videoEntries = await uploadPendingVideos(
+	const videoEntries = await uploadVideoPlan(
 		options.input.pendingVideos,
 		options.onUploadProgress ?? (() => {}),
-		options.uploadVideoFn,
+		options.uploadVideoFn ?? runVideoUpload,
 	);
 	await create({
 		...options.input,
@@ -223,6 +194,15 @@ export interface CreatePostCallbacks {
 	onSlowLink?: (fileName: string) => void;
 	/** Progres % per plik z realnych bajtów — „Zdjęcie i/N — x%" (issue #203). */
 	onImageProgress?: (p: ImageUploadProgress) => void;
+}
+
+/** Szczegóły walidacji z ciała błędu (`details.fieldErrors` ze `ZodError.flatten()` serwera) jako jeden tekst. */
+function fieldErrorsText(details: unknown): string {
+	const fieldErrors = (details as { fieldErrors?: Record<string, string[]> } | null | undefined)
+		?.fieldErrors;
+	return Object.entries(fieldErrors ?? {})
+		.map(([field, errors]) => `${field}: ${(errors ?? []).join(", ")}`)
+		.join("; ");
 }
 
 /**
@@ -255,7 +235,7 @@ export async function createPost(
 			: [];
 
 	// Pliki (#243): upload do R2 przed create; metadane lecą w polu `files`.
-	const attachedFiles = await uploadPostFilesForCreate(input.postFiles ?? []);
+	const attachedFiles = await uploadPostFiles(input.postFiles ?? []);
 
 	const payload: CreatePostRequest = {
 		description: input.description || null,
@@ -280,20 +260,12 @@ export async function createPost(
 	);
 
 	if (!res.ok) {
-		const body = (await res.json().catch(() => null)) as {
-			error?: unknown;
-			details?: { fieldErrors?: Record<string, string[]> };
-		} | null;
-		const fieldsText = Object.entries(body?.details?.fieldErrors ?? {})
-			.map(([field, errors]) => `${field}: ${(errors ?? []).join(", ")}`)
-			.join("; ");
-		const detail = [`HTTP ${res.status}`, fieldsText].filter(Boolean).join(" — ");
-
+		const apiError = await apiErrorFromResponse(res);
 		throw new UploadFlowError(
 			"create-post",
 			"http",
-			typeof body?.error === "string" ? body.error : "Nie udało się utworzyć posta",
-			detail,
+			apiError.message,
+			[`HTTP ${apiError.status}`, fieldErrorsText(apiError.details)].filter(Boolean).join(" — "),
 		);
 	}
 }
@@ -305,38 +277,38 @@ export interface UsePublishPostResult {
 	uploadProgress: VideoPublishProgress | null;
 	/** Postęp uploadu zdjęć z realnych bajtów („Zdjęcie i/N — x") — issue #203. */
 	imageProgress: ImageUploadProgress | null;
-	/**
-	 * Upload zdjęcia trwa dłużej niż 7 s (issue #199) — UI pokazuje ostrzeżenie
-	 * „wolne łącze". Resetuje się przy nowej publikacji i po jej zakończeniu.
-	 */
+	/** Zmierzona przepustowość zdjęcia spadła poniżej progu wolnego łącza (issue #203) — UI pokazuje ostrzeżenie. */
 	isSlowUpload: boolean;
 	isError: boolean;
 	error: Error | null;
-	reset: () => void;
 }
 
 /**
  * Hook (deep module) właściciel publishowania. `isPending` zostaje true przez CAŁY flow
  * (upload wideo → create → refetch → odczekanie paska → navigate), więc pasek jest
  * widoczny aż do pełna i znika dopiero przy nawigacji. Przy błędzie `isPending=false`,
- * `error` ustawione.
+ * `error` ustawione. Nigdy nie odrzuca — błąd ląduje w `error`.
  */
 export function usePublishPost(): UsePublishPostResult {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
-	const [isPending, setIsPending] = useState(false);
-	const [uploadProgress, setUploadProgress] = useState<VideoPublishProgress | null>(null);
-	const [imageProgress, setImageProgress] = useState<ImageUploadProgress | null>(null);
-	const [isSlowUpload, setIsSlowUpload] = useState(false);
-	const [error, setError] = useState<Error | null>(null);
+	const {
+		isPending,
+		uploadProgress,
+		imageProgress,
+		isSlowUpload,
+		isError,
+		error,
+		setUploadProgress,
+		setImageProgress,
+		setIsSlowUpload,
+		start,
+		fail,
+	} = useComposerSubmitState();
 
 	const publish = useCallback(
 		async (input: PublishPostInput) => {
-			setError(null);
-			setUploadProgress(null);
-			setImageProgress(null);
-			setIsSlowUpload(false);
-			setIsPending(true);
+			start();
 			try {
 				await runPublishFlow({
 					input,
@@ -350,30 +322,11 @@ export function usePublishPost(): UsePublishPostResult {
 				// sukces: navigate odpaliło się w runPublishFlow, komponent się odmontuje.
 				// Celowo nie zerujemy isPending — pasek ma być pełny aż do samej nawigacji.
 			} catch (e) {
-				setError(e instanceof Error ? e : new Error(String(e)));
-				setUploadProgress(null);
-				setImageProgress(null);
-				setIsSlowUpload(false);
-				setIsPending(false);
+				fail(e);
 			}
 		},
-		[navigate, queryClient],
+		[navigate, queryClient, setUploadProgress, setIsSlowUpload, setImageProgress, start, fail],
 	);
 
-	return {
-		publish,
-		isPending,
-		uploadProgress,
-		imageProgress,
-		isSlowUpload,
-		isError: error !== null,
-		error,
-		reset: () => {
-			setError(null);
-			setUploadProgress(null);
-			setImageProgress(null);
-			setIsSlowUpload(false);
-			setIsPending(false);
-		},
-	};
+	return { publish, isPending, uploadProgress, imageProgress, isSlowUpload, isError, error };
 }

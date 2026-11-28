@@ -5,14 +5,15 @@ import { users } from "@/db/identity/table";
 import { mentions } from "@/db/mentions/table";
 import { postReactions } from "@/db/post-reactions/table";
 import { postImages, posts } from "@/db/posts/table";
-import { countDeliveriesInWindow } from "@/db/push-delivery-events/queries";
+import { countDeliveriesInWindow } from "@/db/push-delivery-events";
+import { firstRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
+import { MS_PER_DAY } from "@/lib/time";
 import type { LeaderboardCategory } from "./categories";
 
-const MS_PER_DAY = 86_400_000;
 const WINDOW_7_DAYS_MS = 7 * MS_PER_DAY;
 
-export interface PushDeliveryRate {
+interface PushDeliveryRate {
 	attempts: number;
 	successes: number;
 	rate: number;
@@ -33,6 +34,11 @@ export interface StatsSummary {
 	windowEnd: string;
 }
 
+export interface LeaderboardEntry {
+	name: string;
+	count: number;
+}
+
 // distinct author_id z posts ∪ comments w oknie czasowym. Content-based:
 // soft-deletes ignorowane — "aktywny" = użytkownik coś utworzył, nawet jeśli
 // treść została potem skasowana.
@@ -44,28 +50,20 @@ async function getActiveUserCount(since: Date): Promise<number> {
 			select author_id from ${comments} where created_at >= ${since}
 		) as active_authors`,
 	);
-	const row = result.rows[0] as { c: number } | undefined;
+	const row = firstRow(result.rows) as { c: number } | null;
 	return Number(row?.c ?? 0);
 }
 
-export function getDailyActiveUsers(now: Date): Promise<number> {
-	return getActiveUserCount(new Date(now.getTime() - MS_PER_DAY));
-}
-
-export function getWeeklyActiveUsers(now: Date): Promise<number> {
-	return getActiveUserCount(new Date(now.getTime() - WINDOW_7_DAYS_MS));
-}
-
-export async function getPhotosLast7Days(now: Date): Promise<number> {
+async function getPhotosLast7Days(now: Date): Promise<number> {
 	const since = new Date(now.getTime() - WINDOW_7_DAYS_MS);
 	const rows = await getDb()
 		.select({ count: sql`count(*)`.mapWith(Number) })
 		.from(postImages)
 		.where(gte(postImages.createdAt, since));
-	return rows[0]?.count ?? 0;
+	return firstRow(rows)?.count ?? 0;
 }
 
-export async function getPushDeliveryRateLast7Days(now: Date): Promise<PushDeliveryRate> {
+async function getPushDeliveryRateLast7Days(now: Date): Promise<PushDeliveryRate> {
 	const since = new Date(now.getTime() - WINDOW_7_DAYS_MS);
 	const { attempts, successes } = await countDeliveriesInWindow({ from: since, to: now });
 	const rate = attempts > 0 ? Number((successes / attempts).toFixed(4)) : 0;
@@ -74,7 +72,7 @@ export async function getPushDeliveryRateLast7Days(now: Date): Promise<PushDeliv
 
 // Jedno zapytanie — liczy 5 tabel naraz (subqueries). "Łącznie" = COUNT(*)
 // całej tabeli, czyli ile kiedykolwiek dodanych (łącznie z soft-deleted).
-export async function getTotalCounts(): Promise<{
+async function getTotalCounts(): Promise<{
 	posts: number;
 	comments: number;
 	photos: number;
@@ -89,9 +87,13 @@ export async function getTotalCounts(): Promise<{
 			(select count(*) from ${postReactions}) as reactions,
 			(select count(*) from ${mentions}) as mentions`,
 	);
-	const row = result.rows[0] as
-		| { posts: number; comments: number; photos: number; reactions: number; mentions: number }
-		| undefined;
+	const row = firstRow(result.rows) as {
+		posts: number;
+		comments: number;
+		photos: number;
+		reactions: number;
+		mentions: number;
+	} | null;
 	return {
 		posts: Number(row?.posts ?? 0),
 		comments: Number(row?.comments ?? 0),
@@ -106,8 +108,8 @@ export async function getTotalCounts(): Promise<{
 export async function getStatsSummary(now: Date): Promise<StatsSummary> {
 	const windowStart = new Date(now.getTime() - WINDOW_7_DAYS_MS);
 	const [dau, wau, photosLast7Days, pushDeliveryLast7Days, totals] = await Promise.all([
-		getDailyActiveUsers(now),
-		getWeeklyActiveUsers(now),
+		getActiveUserCount(new Date(now.getTime() - MS_PER_DAY)),
+		getActiveUserCount(windowStart),
 		getPhotosLast7Days(now),
 		getPushDeliveryRateLast7Days(now),
 		getTotalCounts(),
@@ -127,11 +129,6 @@ export async function getStatsSummary(now: Date): Promise<StatsSummary> {
 	};
 }
 
-export interface LeaderboardEntry {
-	name: string;
-	count: number;
-}
-
 // Publiczny ranking "kto dał najwięcej <czegoś>" dla wszystkich zalogowanych.
 // Sort DESC + limit robimy w JS (stabilny tie-break po imieniu; tabele w
 // rodzinnie-apce są malutkie, więc pobranie wszystkich zgrupowanych wierszy
@@ -143,7 +140,7 @@ export async function getLeaderboard(
 	limit: number,
 ): Promise<LeaderboardEntry[]> {
 	const result = await getDb().execute(leaderboardSql(category));
-	const rows = (result.rows ?? []) as unknown as LeaderboardEntry[];
+	const rows = result.rows as unknown as LeaderboardEntry[];
 	return [...rows]
 		.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
 		.slice(0, limit);
@@ -181,7 +178,7 @@ function leaderboardSql(category: LeaderboardCategory) {
 				from ${mentions} m join ${users} u on u.id = m.user_id
 				where u.deleted_at is null
 				group by m.user_id, u.name`;
-		case "mentions-made": {
+		case "mentions-made":
 			// Tabela mentions nie ma kolumny autora → wyprowadzamy go przez post
 			// (mention w opisie, comment_id IS NULL) lub komentarz (comment_id IS
 			// NOT NULL). UNION ALL liczy każdy mention osobno (bez deduplikacji).
@@ -198,8 +195,5 @@ function leaderboardSql(category: LeaderboardCategory) {
 				join ${users} u on u.id = authors.author_id
 				where u.deleted_at is null
 				group by authors.author_id, u.name`;
-		}
-		default:
-			throw new Error(`Unsupported leaderboard category: ${category}`);
 	}
 }

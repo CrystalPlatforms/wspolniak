@@ -23,18 +23,27 @@ function SearchScreen() {
 	const navigate = useNavigate();
 	const [input, setInput] = useState(q ?? "");
 	// Szkielet żyje do „wyładowania" inputu (koniec animacji lotu) — nawet gdy
-	// dane już przyleciały. Awaryjny timeout 700 ms na wypadek wejścia wprost
-	// na /search?q=… bez animacji (layoutId nie ma skąd lecieć).
+	// dane już przyleciały; tylko przy pierwszym locie (wejście z lupki), kolejne
+	// wyszukiwania nie czekają. Awaryjny timeout 700 ms na wypadek wejścia wprost
+	// na /search?q=… bez animacji (layoutId nie ma skąd lecieć); odwołany tylko
+	// przy odmontowaniu, bo zmiana `q` w trakcie nie anuluje lotu, który trwa.
 	const [flightDone, setFlightDone] = useState(true);
-	const flewRef = useRef(false);
+	const flightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	useEffect(() => {
-		if (q !== undefined && !flewRef.current) {
-			flewRef.current = true;
+		if (q !== undefined && flightTimer.current === null) {
 			setFlightDone(false);
-			const timer = setTimeout(() => setFlightDone(true), 700);
-			return () => clearTimeout(timer);
+			flightTimer.current = setTimeout(() => {
+				flightTimer.current = null;
+				setFlightDone(true);
+			}, 700);
 		}
 	}, [q]);
+	useEffect(
+		() => () => {
+			if (flightTimer.current !== null) clearTimeout(flightTimer.current);
+		},
+		[],
+	);
 
 	const { data, isPending } = useQuery({
 		queryKey: searchKeys.results(q),
@@ -52,13 +61,7 @@ function SearchScreen() {
 		// liczy się od głównego contentu, nie od okna przeglądarki).
 		return (
 			<div className="mx-auto flex min-h-[calc(100dvh-9rem)] max-w-2xl flex-col items-center justify-center px-4 pb-28 sm:pb-6">
-				<SearchHeader
-					input={input}
-					setInput={setInput}
-					submit={submit}
-					showTitle
-					onFlightDone={() => {}}
-				/>
+				<SearchHeader input={input} setInput={setInput} submit={submit} showTitle />
 			</div>
 		);
 	}
@@ -79,7 +82,6 @@ function SearchScreen() {
 					// Skeleton zamiast spinnera: 3 wiersze wyników (kwadrat obrazka + 2 linie).
 					<div className="flex flex-col gap-2" aria-busy="true">
 						{[0, 1, 2].map((index) => (
-							// biome-ignore lint/suspicious/noArrayIndexKey: statyczne szkielety dekoracyjne
 							<div
 								key={index}
 								className="flex items-center gap-3 rounded-lg border border-border bg-card p-3"
@@ -112,8 +114,8 @@ interface SearchHeaderProps {
 	submit: () => void;
 	/** Czysty /search pokazuje napis nad inputem; z wynikami napis znika. */
 	showTitle: boolean;
-	/** Koniec animacji lotu inputu → zwolnij szkielet. */
-	onFlightDone: () => void;
+	/** Koniec animacji lotu inputu → zwolnij szkielet (tylko widok z wynikami). */
+	onFlightDone?: () => void;
 }
 
 /** Napis „Wyszukiwarka" nad dużym inputem (tylko bez zapytania), całość

@@ -2,6 +2,7 @@
 import type { InferSelectModel } from "drizzle-orm";
 import { and, asc, count, eq, inArray, isNull } from "drizzle-orm";
 import { users } from "@/db/identity/table";
+import { firstRow, requireRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
 import { comments } from "./table";
 
@@ -23,43 +24,20 @@ export interface CommentThread extends CommentWithAuthor {
 	replies: CommentWithAuthor[];
 }
 
+/** Wstawia komentarz albo reply (`parentId`). Czysty CRUD — reguły reply orkiestruje API. */
 export async function createComment(input: {
 	postId: string;
 	authorId: string;
 	body: string;
+	parentId?: string | null;
 }): Promise<Comment> {
 	const rows = await getDb()
 		.insert(comments)
-		.values({ id: crypto.randomUUID(), ...input })
+		.values({ id: crypto.randomUUID(), parentId: null, ...input })
 		.returning();
 
-	const row = rows[0];
-	if (!row) throw new Error("createComment: insert returned no rows");
-	return row;
+	return requireRow(rows, "createComment");
 }
-
-/**
- * Wstawia reply (komentarz z parentId). Czysty CRUD — logika biznesowa
- * (limit 5, brak reply-na-reply, walidacja parenta) orkiestrowana w API handlerze.
- */
-export async function createReply(input: {
-	postId: string;
-	parentId: string;
-	authorId: string;
-	body: string;
-}): Promise<Comment> {
-	const rows = await getDb()
-		.insert(comments)
-		.values({ id: crypto.randomUUID(), ...input })
-		.returning();
-
-	const row = rows[0];
-	if (!row) throw new Error("createReply: insert returned no rows");
-	return row;
-}
-
-// Reguły reply żyją w lekkim pliku (bez drizzle) — re-eksport dla beczki i API (issue #239).
-export { canAddReply, MAX_REPLIES_PER_COMMENT } from "./reply-rules";
 
 /**
  * Liczy aktywne (nieusunięte) reply danego komentarza nadrzędnego.
@@ -71,7 +49,7 @@ export async function countRepliesByComment(parentId: string): Promise<number> {
 		.from(comments)
 		.where(and(eq(comments.parentId, parentId), isNull(comments.deletedAt)));
 
-	return rows[0]?.count ?? 0;
+	return firstRow(rows)?.count ?? 0;
 }
 
 export async function listCommentsByPost(postId: string): Promise<CommentThread[]> {
@@ -121,7 +99,7 @@ export async function getCommentById(id: string): Promise<Comment | null> {
 		.from(comments)
 		.where(and(eq(comments.id, id), isNull(comments.deletedAt)));
 
-	return rows[0] ?? null;
+	return firstRow(rows);
 }
 
 export async function updateCommentBody(id: string, body: string): Promise<Comment | null> {
@@ -131,7 +109,7 @@ export async function updateCommentBody(id: string, body: string): Promise<Comme
 		.where(and(eq(comments.id, id), isNull(comments.deletedAt)))
 		.returning();
 
-	return rows[0] ?? null;
+	return firstRow(rows);
 }
 
 export async function softDeleteComment(id: string): Promise<Comment | null> {
@@ -149,7 +127,7 @@ export async function softDeleteComment(id: string): Promise<Comment | null> {
 		.where(and(eq(comments.id, id), isNull(comments.deletedAt)))
 		.returning();
 
-	return rows[0] ?? null;
+	return firstRow(rows);
 }
 
 export async function countCommentsByPosts(postIds: string[]): Promise<Map<string, number>> {

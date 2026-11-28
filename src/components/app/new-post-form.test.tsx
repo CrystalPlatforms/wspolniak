@@ -510,10 +510,10 @@ describe("NewPostForm", () => {
 	// Poczekalnia plików (Android Wrapper F1, #220): NewPostForm przy MONTAŻU
 	// odbiera putPendingFiles i pokazuje pliki tak, jakby user wybrał je ręcznie.
 	// Założenia spisane przed RED:
-	// - podział po MIME: image/* → podglądy zdjęć, video/* → karty wideo,
-	//   inne typy (PDF itp.) są ignorowane;
-	// - pickup nie egzekwuje limitów 10 zdjęć / 5 wideo — limity dotyczą ręcznego
-	//   pickera, poczekalnia to zaufane źródło programistyczne (mostek Androida);
+	// - podział po MIME jak w wybierarce: image/* → podglądy zdjęć, video/* →
+	//   karty wideo (tytuł z nazwy pliku), reszta → kafelki plików (R2);
+	// - pliki z poczekalni przechodzą przez te same limity co ręczny wybór
+	//   (10 zdjęć / 5 wideo / 5 plików / 19 MB na plik) — z tym samym komunikatem;
 	// - odbiór happens-once przy montażu; put po montażu nie zmienia otwartego
 	//   kompozytora (brak draft protection — decyzja PRD);
 	// - F3 (#222): odbiór idzie po await maybeIngestSharedFiles() (mostek Androida,
@@ -618,10 +618,13 @@ describe("NewPostForm", () => {
 			await userEvent.click(publish);
 
 			expect(onSubmit).toHaveBeenCalledTimes(1);
+			// Wideo idzie dalej jako wizerunek kafelka (PendingVideo) — bez przepisywania na osobny kształt.
 			expect(onSubmit).toHaveBeenCalledWith(
 				expect.objectContaining({
 					files: [photo],
-					pendingVideos: [{ file: video, title: "kotek" }],
+					pendingVideos: [
+						expect.objectContaining({ kind: "pending", file: video, title: "kotek" }),
+					],
 				}),
 			);
 		});
@@ -652,13 +655,37 @@ describe("NewPostForm", () => {
 			expect(onSubmit).not.toHaveBeenCalled();
 		});
 
-		it("ignoruje pliki innego typu niż zdjęcie/wideo (np. PDF)", () => {
+		it("plik innego typu niż zdjęcie/wideo (PDF) ląduje w kafelku plików — jak przy ręcznym wyborze", async () => {
 			putPendingFiles([new File(["%PDF"], "dokument.pdf", { type: "application/pdf" })]);
 
 			const { container } = render(<NewPostForm onSubmit={vi.fn()} isSubmitting={false} />);
 
+			expect(await screen.findByRole("button", { name: "Usuń plik dokument.pdf" })).toBeDefined();
 			expect(screen.queryAllByRole("img")).toHaveLength(0);
 			expect(container.querySelector("video")).toBeNull();
+		});
+
+		it("limity działają też dla poczekalni: 11. zdjęcie odrzucone z komunikatem „Maksymalnie 10 mediów”", async () => {
+			putPendingFiles(Array.from({ length: 11 }, (_, i) => makeFile(`foto-${i}.jpg`)));
+
+			render(<NewPostForm onSubmit={vi.fn()} isSubmitting={false} />);
+
+			await waitFor(() => expect(screen.getAllByRole("img")).toHaveLength(10));
+			expect(screen.getByRole("alert").textContent).toBe("Maksymalnie 10 mediów");
+		});
+
+		it("limity działają też dla poczekalni: plik powyżej 19 MB odrzucony z komunikatem o limicie", async () => {
+			const big = new File([new Uint8Array(20 * 1024 * 1024)], "wielki.pdf", {
+				type: "application/pdf",
+			});
+			putPendingFiles([big]);
+
+			render(<NewPostForm onSubmit={vi.fn()} isSubmitting={false} />);
+
+			await waitFor(() =>
+				expect(screen.getByRole("alert").textContent).toBe("wielki.pdf: przekracza limit 19 MB"),
+			);
+			expect(screen.queryByText("wielki.pdf")).toBeNull();
 		});
 	});
 });

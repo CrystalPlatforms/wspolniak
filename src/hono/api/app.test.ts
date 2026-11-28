@@ -6,12 +6,12 @@ vi.mock("@/db/identity/queries", () => ({
 	listMembersForMentions: vi.fn(),
 }));
 
-vi.mock("@/db/stats", () => ({
+vi.mock("@/db/stats/queries", () => ({
 	getLeaderboard: vi.fn(),
 }));
 
 import { listMembersForMentions } from "@/db/identity/queries";
-import { getLeaderboard } from "@/db/stats";
+import { getLeaderboard } from "@/db/stats/queries";
 import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
 import appEndpoint from "./app";
 

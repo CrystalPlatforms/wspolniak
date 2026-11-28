@@ -21,8 +21,7 @@ import {
 } from "@mdxeditor/editor";
 import "@mdxeditor/editor/style.css";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { fetchMembers } from "@/api/users";
-import { type MemberOption, MentionDropdown } from "./mention-dropdown";
+import { type MemberOption, MentionDropdown, useMentionUsers } from "./mention-dropdown";
 import type { Mention } from "./mention-input";
 import { detectMentionQuery, type MentionDetection } from "./mentions-text";
 
@@ -54,23 +53,6 @@ function moveActive(
 	setActiveIndex((i) =>
 		event.key === "ArrowDown" ? (i + 1) % usersCount : (i - 1 + usersCount) % usersCount,
 	);
-}
-
-/** Cache członków instancji — jeden fetch na sesję przeglądarki (reviza #187). */
-let membersCache: MemberOption[] | null = null;
-let membersPromise: Promise<MemberOption[]> | null = null;
-
-function loadMembers(): Promise<MemberOption[]> {
-	if (membersCache) return Promise.resolve(membersCache);
-	if (!membersPromise) {
-		membersPromise = fetchMembers()
-			.then((data) => {
-				membersCache = data;
-				return data;
-			})
-			.catch(() => []);
-	}
-	return membersPromise;
 }
 
 /**
@@ -186,22 +168,9 @@ export default function WysiwygEditor({ value, onChange, onMentionsChange }: Wys
 	const [caretRect, setCaretRect] = useState<DOMRect | null>(null);
 	const [activeIndex, setActiveIndex] = useState(0);
 	const [mentions, setMentions] = useState<Mention[]>([]);
-	// Reviza #187: członkowie ładowani RAZ (cache modułu), filtr lokalny —
+	// Reviza #187: członkowie ładowani raz na sesję (useMentionUsers), filtr lokalny —
 	// dropdown otwiera się natychmiast, bez zapytania na każdy znak.
-	const [allMembers, setAllMembers] = useState<MemberOption[]>([]);
-	useEffect(() => {
-		let cancelled = false;
-		loadMembers().then((data) => {
-			if (!cancelled) setAllMembers(data);
-		});
-		return () => {
-			cancelled = true;
-		};
-	}, []);
-	const users = useMemo(() => {
-		const query = (detection?.query ?? "").toLowerCase();
-		return allMembers.filter((m) => m.name.toLowerCase().includes(query));
-	}, [allMembers, detection?.query]);
+	const users = useMentionUsers(detection?.query ?? null);
 
 	// Zewnętrzna zmiana value (rodzic) → wstrzyknij do edytora.
 	useEffect(() => {

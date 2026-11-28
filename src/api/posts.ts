@@ -3,6 +3,7 @@ import { ApiError, api } from "@/api/client";
 import type { Serialized } from "@/api/serialized";
 import type { FeedPageData, FeedPostData } from "@/core/feed";
 import type { PostPollResults } from "@/db/posts/polls";
+import type { UpdatePostRequest } from "@/db/posts/schema";
 
 export const postKeys = {
 	all: ["posts"] as const,
@@ -34,6 +35,12 @@ export async function fetchPost(id: string): Promise<PostDetailResponse | null> 
 
 export async function deletePost(id: string): Promise<void> {
 	await api.delete(postUrl(id));
+}
+
+/** Częściowa aktualizacja posta — cała edycja w jednym żądaniu; brak pola = bez zmian. */
+export async function updatePost(id: string, body: UpdatePostRequest): Promise<PostData> {
+	const { data } = await api.patch<{ data: PostData }>(postUrl(id), body);
+	return data;
 }
 
 export async function setPostPinned(id: string, pinned: boolean): Promise<void> {

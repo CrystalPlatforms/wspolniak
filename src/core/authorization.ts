@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import type { Role } from "@/db/identity/table";
+
 export interface Actor {
 	userId: string;
-	role: string;
+	role: Role;
 }
 
 export interface PostTarget {

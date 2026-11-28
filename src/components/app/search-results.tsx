@@ -36,14 +36,36 @@ interface SearchResultsProps {
 	accountHash: string;
 }
 
-/** Opis posta jako snippet: czysty tekst, max ~120 znaków. */
+const SNIPPET_MAX = 120;
+
+/** Opis posta (markdown) jako snippet: sam tekst, max ~120 znaków. */
 function snippet(text: string): string {
 	const plain = text
-		.replace(/<[^>]*>/g, " ")
-		.replace(/[#*_`>[\]]/g, "")
+		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1") // obrazek → alt
+		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1") // link → tekst
+		.replace(/^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s|\d+\.\s)/gm, "") // nagłówki, cytaty, listy
+		.replace(/(\*\*|__|\*|_|~~|`)/g, "") // emfaza, przekreślenie, kod
 		.replace(/\s+/g, " ")
 		.trim();
-	return plain.length > 120 ? `${plain.slice(0, 117)}…` : plain;
+	return plain.length > SNIPPET_MAX ? `${plain.slice(0, SNIPPET_MAX - 1)}…` : plain;
+}
+
+/** Data wyniku: „1 wrz 2026”. */
+function formatResultDate(isoDate: string): string {
+	return new Date(isoDate).toLocaleDateString("pl-PL", {
+		day: "numeric",
+		month: "short",
+		year: "numeric",
+	});
+}
+
+/** Wiersz „autor · data” pod tytułem wyniku. */
+function ResultMeta({ authorName, createdAt }: { authorName: string; createdAt: string }) {
+	return (
+		<p className="text-xs text-muted-foreground">
+			{authorName} · {formatResultDate(createdAt)}
+		</p>
+	);
 }
 
 type SearchTab = "posts" | "albums" | "comments";
@@ -138,14 +160,7 @@ function PostsSection({ posts, accountHash }: { posts: PostResult[]; accountHash
 							<p className="truncate text-sm font-medium text-foreground">
 								{snippet(post.description) || "Bez opisu"}
 							</p>
-							<p className="text-xs text-muted-foreground">
-								{post.authorName} ·{" "}
-								{new Date(post.createdAt).toLocaleDateString("pl-PL", {
-									day: "numeric",
-									month: "short",
-									year: "numeric",
-								})}
-							</p>
+							<ResultMeta authorName={post.authorName} createdAt={post.createdAt} />
 						</div>
 					</Link>
 				))}
@@ -171,14 +186,7 @@ function CommentsSection({ comments }: { comments: CommentResult[] }) {
 						/>
 						<div className="min-w-0 flex-1">
 							<p className="line-clamp-2 text-sm text-foreground">{comment.body}</p>
-							<p className="text-xs text-muted-foreground">
-								{comment.authorName} ·{" "}
-								{new Date(comment.createdAt).toLocaleDateString("pl-PL", {
-									day: "numeric",
-									month: "short",
-									year: "numeric",
-								})}
-							</p>
+							<ResultMeta authorName={comment.authorName} createdAt={comment.createdAt} />
 						</div>
 					</Link>
 				))}
@@ -201,14 +209,7 @@ function AlbumsSection({ albums }: { albums: AlbumResult[] }) {
 						<IconFolder className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
 						<div className="min-w-0 flex-1">
 							<p className="truncate text-sm font-medium text-foreground">{album.title}</p>
-							<p className="text-xs text-muted-foreground">
-								{album.creatorName} ·{" "}
-								{new Date(album.createdAt).toLocaleDateString("pl-PL", {
-									day: "numeric",
-									month: "short",
-									year: "numeric",
-								})}
-							</p>
+							<ResultMeta authorName={album.creatorName} createdAt={album.createdAt} />
 						</div>
 					</Link>
 				))}

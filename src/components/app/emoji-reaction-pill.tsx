@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { AppleEmoji } from "./apple-emoji";
 import type { Particle } from "./emoji-burst";
 import type { Placement } from "./emoji-reaction-picker";
-import { REACTION_CONFIG } from "./reaction-config";
+import { REACTION_CONFIG, REACTION_ORDER } from "./reaction-config";
 
 /**
  * Pill z emoji reakcji — prywatny, presentational moduł EmojiReactionPicker
@@ -84,7 +84,6 @@ export interface EmojiReactionPillProps {
 	pillClass: string;
 	emojiSize: number;
 	burstSize: number;
-	reactions: readonly ReactionType[];
 	active: ReactionType | null;
 	activeIndex: number;
 	open: boolean;
@@ -106,7 +105,6 @@ export default function EmojiReactionPill({
 	pillClass,
 	emojiSize,
 	burstSize,
-	reactions,
 	active,
 	activeIndex,
 	open,
@@ -153,7 +151,7 @@ export default function EmojiReactionPill({
 					>
 						{burst}
 
-						{reactions.map((type, i) => (
+						{REACTION_ORDER.map((type, i) => (
 							<motion.button
 								key={type}
 								ref={(node) => {

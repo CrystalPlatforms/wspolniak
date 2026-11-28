@@ -4,6 +4,8 @@
 // reminderów normalizujemy do stabilnego midnight-UTC per dzień polski — to
 // gwarantuje idempotentność claimReminder między kolejnymi biegami crona.
 
+import { MS_PER_DAY } from "@/lib/time";
+
 export interface CalendarDate {
 	day: number; // 1–31
 	month: number; // 1–12
@@ -44,8 +46,6 @@ export function polandFiredFor(now: Date): Date {
 	const { year, month, day } = polandCalendarDate(now);
 	return new Date(Date.UTC(year, month - 1, day));
 }
-
-const MS_PER_DAY = 86_400_000;
 
 /**
  * Przesuwa datę kalendarzową (PL) o `days` dni do przodu, z poprawnym przejściem

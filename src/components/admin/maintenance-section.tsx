@@ -9,7 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import type { MaintenanceConfig, MaintenanceUpdate } from "@/db/instance/queries";
+import type { MaintenanceConfig, MaintenanceUpdate } from "@/db/instance";
+import {
+	MAINTENANCE_MESSAGE_MAX_LENGTH,
+	MAINTENANCE_SUBTITLE_MAX_LENGTH,
+} from "@/db/instance/schema";
 import { cn } from "@/lib/utils";
 
 export interface MaintenanceSectionProps {
@@ -62,7 +66,7 @@ export function MaintenanceSection({
 						id="maintenance-message"
 						value={message}
 						onChange={(e) => setMessage(e.target.value)}
-						maxLength={200}
+						maxLength={MAINTENANCE_MESSAGE_MAX_LENGTH}
 						placeholder="Wspólniak jest w trakcie naprawy"
 					/>
 				</div>
@@ -72,7 +76,7 @@ export function MaintenanceSection({
 						id="maintenance-subtitle"
 						value={subtitle}
 						onChange={(e) => setSubtitle(e.target.value)}
-						maxLength={100}
+						maxLength={MAINTENANCE_SUBTITLE_MAX_LENGTH}
 						placeholder="Wróć za chwilę"
 					/>
 				</div>

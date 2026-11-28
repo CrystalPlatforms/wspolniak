@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment node
-import { seedPost, seedRow, setupTestDb } from "@/test/db";
-import { countPinnedPosts, listPinnedPostIds, pinPost, unpinPost } from "./queries";
+import { seedPost, seedRow, setupTestDb, testDb } from "@/test/db";
+import { listPinnedPostIds, pinPost, unpinPost } from "./queries";
 import { pinnedPosts } from "./table";
 
 setupTestDb();
@@ -18,6 +18,10 @@ function at(minutesAgo: number): Date {
 	return new Date(BASE.getTime() - minutesAgo * MINUTE);
 }
 
+async function storedPinCount(): Promise<number> {
+	return (await testDb().select().from(pinnedPosts)).length;
+}
+
 describe("pinPost", () => {
 	it("stores the pin with the current time and puts the post first in the pinned list", async () => {
 		const { post } = await seedPost();
@@ -29,7 +33,7 @@ describe("pinPost", () => {
 		expect(pin).toMatchObject({ postId: post.id });
 		expect(pin.pinnedAt.getTime()).toBeGreaterThanOrEqual(at(1).getTime());
 		expect(await listPinnedPostIds()).toEqual([post.id, older.id]);
-		expect(await countPinnedPosts()).toBe(2);
+		expect(await storedPinCount()).toBe(2);
 	});
 
 	it("refuses the fourth pin with AppError 422 and stores nothing", async () => {
@@ -43,7 +47,7 @@ describe("pinPost", () => {
 			status: 422,
 			message: "Osiągnięto limit przypiętych postów (3)",
 		});
-		expect(await countPinnedPosts()).toBe(3);
+		expect(await storedPinCount()).toBe(3);
 	});
 
 	it("allows a new pin once another one is unpinned", async () => {
@@ -65,7 +69,7 @@ describe("pinPost", () => {
 
 		await expect(pinPost(post.id)).resolves.toBeDefined();
 
-		expect(await countPinnedPosts()).toBe(1);
+		expect(await storedPinCount()).toBe(1);
 	});
 });
 
@@ -96,7 +100,7 @@ describe("listPinnedPostIds", () => {
 	});
 
 	it("returns an empty array when nothing is pinned", async () => {
-		expect(await countPinnedPosts()).toBe(0);
+		expect(await storedPinCount()).toBe(0);
 		expect(await listPinnedPostIds()).toEqual([]);
 	});
 });

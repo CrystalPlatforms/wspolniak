@@ -18,57 +18,22 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { IconAlertTriangle, IconChartBar, IconFile, IconMapPin, IconX } from "@tabler/icons-react";
 import { useCallback, useState } from "react";
+import type { ComposerVideo, MediaItem, PostFileItem } from "@/components/app/composer-rules";
 import { reorder } from "@/lib/reorder";
-
-/** Twardy limit CF Images na obraz (19 MB) — flaga "za duże" (issue #200). */
-export const MAX_IMAGE_BYTES = 19 * 1024 * 1024;
-
-export interface MediaItem {
-	id: string;
-	file?: File;
-	/**
-	 * Podgląd: URL.createObjectURL dla nowego pliku (zwalnia removeImage/
-	 * replaceMediaFile) albo URL miniatury z Cloudflare Images dla zdjęcia,
-	 * które już jest w poście.
-	 */
-	preview?: string;
-	isOversized?: boolean;
-	/** Id wiersza zdjęcia w bazie — tylko zdjęcia istniejące w poście (edycja, #251). */
-	existingId?: string;
-}
-
-/** Wideo oczekujące na upload do YouTube przy publikacji (tylko stan klienta). */
-export interface VideoDraft {
-	key: string;
-	file: File;
-	title: string;
-	preview: string;
-}
-
-/**
- * Kafelek wideo w siatce: nowe wideo ma podgląd `preview` (blob), a wideo
- * istniejące w poście — `thumbnailUrl` z YouTube.
- */
-export interface GridVideoItem {
-	key: string;
-	title: string;
-	preview?: string;
-	thumbnailUrl?: string;
-}
 
 export interface ComposerAttachmentsGridProps {
 	images: MediaItem[];
 	onImagesChange: (next: MediaItem[]) => void;
 	onOpenDetails: (id: string) => void;
-	videos: GridVideoItem[];
-	onRemoveVideo: (key: string) => void;
+	videos: ComposerVideo[];
+	onRemoveVideo: (video: ComposerVideo) => void;
 	/**
 	 * Podana = kafelki wideo można przestawiać przeciąganiem (kolejność
 	 * odtwarzania — edycja posta). Bez niej wideo stoją w kolejności dodania.
 	 */
 	onReorderVideos?: (keys: string[]) => void;
-	files: { name: string }[];
-	onRemoveFile: (index: number) => void;
+	files: PostFileItem[];
+	onRemoveFile: (file: PostFileItem) => void;
 	poll: { question: string } | null;
 	onEditPoll: () => void;
 	/** Brak = ankieta tylko do odczytu: kafelek bez krzyżyka (edycja posta). */
@@ -207,12 +172,13 @@ function SquareTile({
  * Treść kafelka wideo: podgląd (nowe) albo miniatura YouTube (istniejące),
  * tytuł i krzyżyk. Krzyżyk nie budzi przeciągania (stopPropagation jak przy zdjęciach).
  */
-function VideoTileBody({ video, onRemove }: { video: GridVideoItem; onRemove: () => void }) {
+function VideoTileBody({ video, onRemove }: { video: ComposerVideo; onRemove: () => void }) {
+	const title = video.kind === "existing" ? video.entry.title : video.title;
 	return (
 		<>
-			{video.thumbnailUrl ? (
+			{video.kind === "existing" ? (
 				<img
-					src={video.thumbnailUrl}
+					src={video.entry.thumbnailUrl}
 					alt=""
 					className="h-full w-full rounded-md object-cover"
 					loading="lazy"
@@ -226,7 +192,7 @@ function VideoTileBody({ video, onRemove }: { video: GridVideoItem; onRemove: ()
 				/>
 			)}
 			<span className="absolute bottom-1 left-1 right-1 truncate rounded bg-background/80 px-1 text-[10px] text-foreground">
-				{video.title}
+				{title}
 			</span>
 			<button
 				type="button"
@@ -235,7 +201,7 @@ function VideoTileBody({ video, onRemove }: { video: GridVideoItem; onRemove: ()
 					onRemove();
 				}}
 				onPointerDown={(e) => e.stopPropagation()}
-				aria-label={`Usuń wideo ${video.title}`}
+				aria-label={`Usuń wideo ${title}`}
 				className="absolute right-1 top-1 flex size-6 items-center justify-center rounded-full bg-destructive text-destructive-foreground opacity-90 transition-opacity hover:opacity-100"
 				title="Usuń wideo"
 			>
@@ -246,7 +212,7 @@ function VideoTileBody({ video, onRemove }: { video: GridVideoItem; onRemove: ()
 }
 
 /** Kafelek wideo w kolejności dodania. */
-function VideoTile({ video, onRemove }: { video: GridVideoItem; onRemove: () => void }) {
+function VideoTile({ video, onRemove }: { video: ComposerVideo; onRemove: () => void }) {
 	return (
 		<div className="relative aspect-square">
 			<VideoTileBody video={video} onRemove={onRemove} />
@@ -260,7 +226,7 @@ function SortableVideoTile({
 	isOver,
 	onRemove,
 }: {
-	video: GridVideoItem;
+	video: ComposerVideo;
 	isOver: boolean;
 	onRemove: () => void;
 }) {
@@ -292,22 +258,23 @@ function SortableVideoTile({
 }
 
 /** Kafelek pliku: ikona + nazwa + krzyżyk. */
-function FileTile({ file, onRemove }: { file: { name: string }; onRemove: () => void }) {
+function FileTile({ file, onRemove }: { file: PostFileItem; onRemove: () => void }) {
+	const name = file.kind === "existing" ? file.name : file.file.name;
 	return (
 		<div className="relative aspect-square">
 			<div className="flex h-full w-full flex-col items-center justify-center gap-1 rounded-md border border-border bg-muted/40 p-2">
 				<IconFile className="size-10 shrink-0 text-muted-foreground" aria-hidden="true" />
 				<span
 					className="w-full truncate text-center text-xs font-medium text-foreground"
-					title={file.name}
+					title={name}
 				>
-					{file.name}
+					{name}
 				</span>
 			</div>
 			<button
 				type="button"
 				onClick={onRemove}
-				aria-label={`Usuń plik ${file.name}`}
+				aria-label={`Usuń plik ${name}`}
 				className="absolute right-1 top-1 flex size-6 items-center justify-center rounded-full bg-destructive text-destructive-foreground opacity-90 transition-opacity hover:opacity-100"
 				title="Usuń plik"
 			>
@@ -418,19 +385,15 @@ export function ComposerAttachmentsGrid({
 								key={video.key}
 								video={video}
 								isOver={overId === video.key}
-								onRemove={() => onRemoveVideo(video.key)}
+								onRemove={() => onRemoveVideo(video)}
 							/>
 						) : (
-							<VideoTile key={video.key} video={video} onRemove={() => onRemoveVideo(video.key)} />
+							<VideoTile key={video.key} video={video} onRemove={() => onRemoveVideo(video)} />
 						),
 					)}
 
-					{files.map((file, index) => (
-						<FileTile
-							key={`${file.name}-${index}`}
-							file={file}
-							onRemove={() => onRemoveFile(index)}
-						/>
+					{files.map((file) => (
+						<FileTile key={file.id} file={file} onRemove={() => onRemoveFile(file)} />
 					))}
 
 					{poll && (
@@ -461,14 +424,4 @@ export function ComposerAttachmentsGrid({
 			</SortableContext>
 		</DndContext>
 	);
-}
-
-/** Plik -> element listy zdjęć (podgląd + flaga "za duże"). */
-export function toMediaItem(file: File, index: number): MediaItem {
-	return {
-		id: `img-${Date.now()}-${index}`,
-		file,
-		preview: URL.createObjectURL(file),
-		isOversized: file.size > MAX_IMAGE_BYTES,
-	};
 }

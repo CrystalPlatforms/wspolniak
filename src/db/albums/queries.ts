@@ -2,6 +2,7 @@
 import type { InferSelectModel } from "drizzle-orm";
 import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
 import { AppError } from "@/core/errors";
+import { firstRow, requireRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
 import type { AlbumItemKind } from "./schema";
 import { MAX_ALBUM_ITEMS } from "./schema";
@@ -26,7 +27,7 @@ interface CreateAlbumInput {
 	photoIds: string[];
 }
 
-export interface CreateAlbumResult {
+interface CreateAlbumResult {
 	album: Album;
 	items: AlbumItem[];
 }
@@ -45,8 +46,7 @@ export async function createAlbum(input: CreateAlbumInput): Promise<CreateAlbumR
 		.insert(albums)
 		.values({ id: crypto.randomUUID(), creatorId: input.creatorId, title: input.title })
 		.returning();
-	const album = albumRows[0];
-	if (!album) throw new Error("createAlbum: insert returned no rows");
+	const album = requireRow(albumRows, "createAlbum");
 
 	const values = input.photoIds.map((ref, index) => ({
 		id: crypto.randomUUID(),
@@ -55,7 +55,7 @@ export async function createAlbum(input: CreateAlbumInput): Promise<CreateAlbumR
 		ref,
 		createdAt: new Date(base + index),
 	}));
-	const items = await db.insert(albumItems).values(values).returning();
+	const items = values.length === 0 ? [] : await db.insert(albumItems).values(values).returning();
 
 	return { album, items };
 }
@@ -82,7 +82,7 @@ export async function addAlbumItems(input: {
 		.select({ value: count() })
 		.from(albumItems)
 		.where(eq(albumItems.albumId, input.albumId));
-	const existing = countRows[0]?.value ?? 0;
+	const existing = firstRow(countRows)?.value ?? 0;
 	if (existing + input.refs.length > MAX_ALBUM_ITEMS) {
 		throw new AppError(`Limit albumu to ${MAX_ALBUM_ITEMS} elementów`, 400);
 	}
@@ -130,7 +130,7 @@ export async function getNewestAlbumCreatedAt(): Promise<Date | null> {
 		.from(albums)
 		.orderBy(desc(albums.createdAt))
 		.limit(1);
-	return rows[0]?.createdAt ?? null;
+	return firstRow(rows)?.createdAt ?? null;
 }
 
 /**
@@ -181,7 +181,7 @@ export async function listAlbums(): Promise<AlbumTile[]> {
 }
 
 /** Album z elementami w kolejności dodawania (created_at ASC). */
-export type AlbumWithItems = Album & { items: AlbumItem[] };
+type AlbumWithItems = Album & { items: AlbumItem[] };
 
 /**
  * Szczegóły albumu + elementy w kolejności dodawania (created_at ASC).
@@ -191,7 +191,7 @@ export async function getAlbumById(id: string): Promise<AlbumWithItems | null> {
 	const db = getDb();
 
 	const albumRows = await db.select().from(albums).where(eq(albums.id, id)).limit(1);
-	const album = albumRows[0];
+	const album = firstRow(albumRows);
 	if (!album) return null;
 
 	const items = await db
@@ -210,7 +210,7 @@ export async function renameAlbum(albumId: string, title: string): Promise<Album
 		.set({ title })
 		.where(eq(albums.id, albumId))
 		.returning();
-	return rows[0] ?? null;
+	return firstRow(rows);
 }
 
 /**
@@ -224,7 +224,7 @@ export async function setAlbumCover(albumId: string, itemId: string): Promise<Al
 		.set({ coverItemId: itemId })
 		.where(eq(albums.id, albumId))
 		.returning();
-	return rows[0] ?? null;
+	return firstRow(rows);
 }
 
 /**
@@ -240,7 +240,7 @@ export async function removeAlbumItem(albumId: string, itemId: string): Promise<
 		.delete(albumItems)
 		.where(and(eq(albumItems.id, itemId), eq(albumItems.albumId, albumId)))
 		.returning();
-	const removed = rows[0] ?? null;
+	const removed = firstRow(rows);
 
 	if (removed) {
 		await db

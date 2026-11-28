@@ -2,7 +2,7 @@
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/setup";
 
-export type DatabaseStatus = "connected" | "disconnected";
+type DatabaseStatus = "connected" | "disconnected";
 
 export async function checkDatabase(): Promise<DatabaseStatus> {
 	try {

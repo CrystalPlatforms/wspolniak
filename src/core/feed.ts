@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { countCommentsByPosts } from "@/db/comments";
 import { listPinnedPostIds } from "@/db/pinned-posts";
-import { listPostFilesByPostIds } from "@/db/post-files/queries";
-import type { PostFileEntry } from "@/db/post-files/schema";
+import { listPostFilesByPostIds, type PostFileEntry } from "@/db/post-files";
 import {
 	getPostPollResults,
 	listPaginatedPosts,
 	listPostsByIds,
+	type PostPollData,
 	type PostWithAuthorAndImages,
 } from "@/db/posts";
-import type { PostPollData } from "@/db/posts/schema";
 
 export interface FeedCursor {
 	createdAt: string;

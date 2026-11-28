@@ -5,6 +5,8 @@
 
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { AppError } from "@/core/errors";
+import { constantTimeEqual, hmacSha256Base64Url } from "@/lib/crypto";
+import { base64UrlToText, bytesToBase64Url, textToBase64Url } from "@/lib/encoding";
 
 export interface YoutubeConfig {
 	clientId: string;
@@ -37,37 +39,68 @@ export function buildAuthorizationUrl(state: string, config: YoutubeConfig): str
 	return `${AUTH_ENDPOINT}?${params}`;
 }
 
-export async function exchangeCodeForTokens(
-	code: string,
+interface TokenGrant {
+	accessToken: string;
+	expiresIn: number;
+	/** Wracają tylko przy wymianie kodu — odświeżanie nie odsyła refresh tokenu. */
+	refreshToken?: string;
+}
+
+/**
+ * Wspólny POST do punktu tokenów Google dla obu grantów. Odpowiedź 2xx bez access
+ * tokenu to awaria po stronie Google, nie błąd użytkownika — wychodzi jako 502.
+ */
+async function requestTokenGrant(
+	grant: Record<string, string>,
 	config: YoutubeConfig,
-	fetchFn: typeof fetch = fetch,
-): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
+	fetchFn: typeof fetch,
+	action: string,
+): Promise<TokenGrant> {
 	const body = new URLSearchParams({
-		code,
+		...grant,
 		client_id: config.clientId,
 		client_secret: config.clientSecret,
-		redirect_uri: config.redirectUri,
-		grant_type: "authorization_code",
 	});
 	const res = await fetchFn(TOKEN_ENDPOINT, {
 		method: "POST",
 		headers: { "content-type": "application/x-www-form-urlencoded" },
 		body: body.toString(),
 	});
-	if (!res.ok) throw youtubeError(res, "wymiany kodu autoryzacyjnego");
+	if (!res.ok) throw youtubeError(res, action);
 
 	const data = (await res.json()) as {
 		access_token?: string;
 		refresh_token?: string;
 		expires_in?: number;
 	};
-	if (!data.access_token || !data.refresh_token || data.expires_in === undefined) {
+	if (!data.access_token || data.expires_in === undefined) {
 		throw new AppError("YouTube: odpowiedź nie zawiera tokenu", 502);
 	}
 	return {
 		accessToken: data.access_token,
-		refreshToken: data.refresh_token,
 		expiresIn: data.expires_in,
+		refreshToken: data.refresh_token,
+	};
+}
+
+export async function exchangeCodeForTokens(
+	code: string,
+	config: YoutubeConfig,
+	fetchFn: typeof fetch = fetch,
+): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
+	const grant = await requestTokenGrant(
+		{ code, redirect_uri: config.redirectUri, grant_type: "authorization_code" },
+		config,
+		fetchFn,
+		"wymiany kodu autoryzacyjnego",
+	);
+	if (!grant.refreshToken) {
+		throw new AppError("YouTube: odpowiedź nie zawiera tokenu", 502);
+	}
+	return {
+		accessToken: grant.accessToken,
+		refreshToken: grant.refreshToken,
+		expiresIn: grant.expiresIn,
 	};
 }
 
@@ -76,24 +109,13 @@ export async function refreshAccessToken(
 	config: YoutubeConfig,
 	fetchFn: typeof fetch = fetch,
 ): Promise<{ accessToken: string; expiresIn: number }> {
-	const body = new URLSearchParams({
-		refresh_token: refreshToken,
-		client_id: config.clientId,
-		client_secret: config.clientSecret,
-		grant_type: "refresh_token",
-	});
-	const res = await fetchFn(TOKEN_ENDPOINT, {
-		method: "POST",
-		headers: { "content-type": "application/x-www-form-urlencoded" },
-		body: body.toString(),
-	});
-	if (!res.ok) throw youtubeError(res, "odświeżania tokenu");
-
-	const data = (await res.json()) as { access_token?: string; expires_in?: number };
-	if (!data.access_token || data.expires_in === undefined) {
-		throw new AppError("YouTube: odpowiedź nie zawiera tokenu", 502);
-	}
-	return { accessToken: data.access_token, expiresIn: data.expires_in };
+	const { accessToken, expiresIn } = await requestTokenGrant(
+		{ refresh_token: refreshToken, grant_type: "refresh_token" },
+		config,
+		fetchFn,
+		"odświeżania tokenu",
+	);
+	return { accessToken, expiresIn };
 }
 
 export async function fetchOwnChannel(
@@ -118,11 +140,11 @@ export async function fetchOwnChannel(
 
 // --- OAuth state (CSRF protection) ---------------------------------------
 
+/** Stan = `base64url(adminId.nonce).mac`, gdzie mac = HMAC nieskodowanego `adminId.nonce`. */
 export async function createState(adminUserId: string, config: YoutubeConfig): Promise<string> {
 	const nonce = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(16)));
 	const inner = `${adminUserId}.${nonce}`;
-	const mac = await hmacBase64Url(inner, config.stateSecret);
-	return `${bytesToBase64Url(new TextEncoder().encode(inner))}.${mac}`;
+	return `${textToBase64Url(inner)}.${await hmacSha256Base64Url(config.stateSecret, inner)}`;
 }
 
 export async function verifyState(
@@ -134,12 +156,15 @@ export async function verifyState(
 
 	let inner: string;
 	try {
-		inner = new TextDecoder().decode(base64UrlToBytes(state.slice(0, dot)));
+		inner = base64UrlToText(state.slice(0, dot));
 	} catch {
 		return null;
 	}
-	const expectedMac = await hmacBase64Url(inner, config.stateSecret);
-	if (!constantTimeEqual(state.slice(dot + 1), expectedMac)) return null;
+	if (
+		!constantTimeEqual(state.slice(dot + 1), await hmacSha256Base64Url(config.stateSecret, inner))
+	) {
+		return null;
+	}
 
 	const sep = inner.indexOf(".");
 	if (sep < 0) return null;
@@ -155,38 +180,4 @@ export async function verifyState(
 export function youtubeError(res: Response, action: string): AppError {
 	const status = res.status >= 400 && res.status < 500 ? res.status : 502;
 	return new AppError(`YouTube: błąd podczas ${action}`, status as ContentfulStatusCode);
-}
-
-async function hmacBase64Url(message: string, secret: string): Promise<string> {
-	const key = await crypto.subtle.importKey(
-		"raw",
-		new TextEncoder().encode(secret),
-		{ name: "HMAC", hash: "SHA-256" },
-		false,
-		["sign"],
-	);
-	const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
-	return bytesToBase64Url(new Uint8Array(sig));
-}
-
-function constantTimeEqual(a: string, b: string): boolean {
-	if (a.length !== b.length) return false;
-	let diff = 0;
-	for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-	return diff === 0;
-}
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-	let binary = "";
-	for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function base64UrlToBytes(b64url: string): Uint8Array {
-	const b64 = b64url.replace(/-/g, "+").replace(/_/g, "/");
-	const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
-	const binary = atob(padded);
-	const bytes = new Uint8Array(binary.length);
-	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-	return bytes;
 }

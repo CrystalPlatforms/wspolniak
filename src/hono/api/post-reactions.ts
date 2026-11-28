@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { AppError } from "@/core/errors";
-import { getCommentById } from "@/db/comments/queries";
+import { getCommentById } from "@/db/comments";
 import {
 	deleteReaction,
 	getReactionCounts,
@@ -8,9 +8,9 @@ import {
 	getUserReaction,
 	type ReactionTarget,
 	upsertReaction,
-} from "@/db/post-reactions/queries";
-import { upsertReactionSchema } from "@/db/post-reactions/schema";
-import { getPostById } from "@/db/posts/queries";
+	upsertReactionSchema,
+} from "@/db/post-reactions";
+import { getPostById } from "@/db/posts";
 import { createAuthedApi } from "@/hono/factory";
 import { orNotFound, parseJson } from "@/hono/http";
 

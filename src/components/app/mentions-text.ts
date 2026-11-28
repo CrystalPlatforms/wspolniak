@@ -51,6 +51,9 @@ export interface TextSegment {
 	isMention: boolean;
 }
 
+/** Klasy podświetlenia `@imię` — wspólne dla zwykłego tekstu i renderera Markdown postów. */
+export const MENTION_CLASS = ["font-medium", "text-primary"] as const;
+
 /**
  * Dzieli tekst na segmenty, oznaczając `@imię` (ciąg liter/cyfr/myślników po `@`) jako mention.
  * Używane do zielonego podświetlenia `@imię` w renderowanym komentarzu i feedzie.

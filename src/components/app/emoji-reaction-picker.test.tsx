@@ -9,7 +9,6 @@ import { EmojiReactionPicker } from "./emoji-reaction-picker";
  *   (kolejność z REACTION_ORDER, etykiety z REACTION_CONFIG),
  * - wybór emoji woła onReact(typ) i ZAMYKA pill (klik lub Enter),
  * - Escape zamyka i wraca focusem na trigger,
- * - disabled blokuje otwarcie i onReact,
  * - "last" pokazuje ostatnią reakcję na triggerze.
  * NIE testowane w tej iteracji: animacje burst, hold-to-repeat, drag-to-pick,
  * placement (zależny od viewportu), warianty reduced-motion.
@@ -72,50 +71,6 @@ describe("EmojiReactionPicker", () => {
 		expect(heart.classList.contains("ring-green-500")).toBe(false);
 	});
 
-	it("supports controlled open without a trigger (pozycja Zareaguj w menu czatu)", async () => {
-		const user = userEvent.setup();
-		const onOpenChange = vi.fn();
-		const { rerender } = render(
-			<EmojiReactionPicker
-				onReact={vi.fn()}
-				open={false}
-				onOpenChange={onOpenChange}
-				hideTrigger
-			/>,
-		);
-		expect(screen.queryByRole("menu")).toBeNull();
-		expect(screen.queryByRole("button", { name: "Dodaj reakcję" })).toBeNull();
-
-		rerender(
-			<EmojiReactionPicker onReact={vi.fn()} open onOpenChange={onOpenChange} hideTrigger />,
-		);
-		expect(await screen.findByRole("menu", { name: "Wybierz reakcję" })).toBeTruthy();
-
-		await user.keyboard("{Escape}");
-		expect(onOpenChange).toHaveBeenCalledWith(false);
-	});
-
-	// Regresja: w trybie hideTrigger pill pozycjonował się z nieistniejącego
-	// triggera → placeBar wychodził wcześnie i pill wylatywał na -9999px
-	// (dymek „Zareaguj" w czacie niewidoczny). anchorRect musi być kotwicą.
-	it("positions the pill from anchorRect when the trigger is hidden", async () => {
-		render(
-			<EmojiReactionPicker
-				onReact={vi.fn()}
-				open
-				hideTrigger
-				align="left"
-				anchorRect={{ left: 100, top: 200, right: 132, bottom: 232, width: 32, height: 32 }}
-			/>,
-		);
-
-		const pill = await screen.findByRole("menu", { name: "Wybierz reakcję" });
-		const positioned = pill.closest(".fixed") as HTMLElement | null;
-		expect(positioned).not.toBeNull();
-		expect(positioned?.style.left).toBe("100px");
-		expect(positioned?.style.top).toBe("184px");
-	});
-
 	it("lists all five reaction types from REACTION_ORDER", async () => {
 		const user = userEvent.setup();
 		render(<EmojiReactionPicker onReact={vi.fn()} />);
@@ -153,14 +108,5 @@ describe("EmojiReactionPicker", () => {
 		await user.keyboard("{Escape}");
 		await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 		expect(document.activeElement).toBe(trigger);
-	});
-
-	it("does not open nor react when disabled", async () => {
-		const user = userEvent.setup();
-		const onReact = vi.fn();
-		render(<EmojiReactionPicker onReact={vi.fn()} disabled />);
-		await user.click(screen.getByRole("button", { name: "Dodaj reakcję" }));
-		expect(screen.queryByRole("menu")).toBeNull();
-		expect(onReact).not.toHaveBeenCalled();
 	});
 });

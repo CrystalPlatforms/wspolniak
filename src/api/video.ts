@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { api, apiRequest } from "@/api/client";
 import type { ChunkRange, ForwardChunkResult } from "@/core/youtube/upload";
-import type {
-	ConfirmVideoRequest,
-	StartUploadRequest,
-	YoutubeDeleteRequest,
-} from "@/db/video-uploads/schema";
+import type { ConfirmVideoRequest, StartUploadRequest } from "@/db/video-uploads/schema";
 
 const videoUrl = (path: string) => `/api/video/${path}`;
 
@@ -42,8 +38,4 @@ export async function uploadVideoChunk(input: {
 export async function confirmVideoUpload(input: ConfirmVideoRequest): Promise<UploadedVideo> {
 	const { data } = await api.post<{ data: UploadedVideo }>(videoUrl("confirm"), input);
 	return data;
-}
-
-export async function deleteYoutubeVideo(input: YoutubeDeleteRequest): Promise<void> {
-	await api.post(videoUrl("yt-delete"), input);
 }

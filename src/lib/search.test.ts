@@ -12,12 +12,12 @@
  * - Świadomie NIE testowane: prawdziwy SQL (helpery są czysto JS-owe).
  */
 
-import { rankSearchResults, tokenizeSearchQuery } from "./index";
+import { rankSearchResults, tokenizeSearchQuery } from "./search";
 
 describe("tokenizeSearchQuery", () => {
 	it("tnie na tokeny ≥3 znaki, docięte do 5, max 12 unikalnych", () => {
 		const tokens = tokenizeSearchQuery("Wakacje nad morzem Bałtyckim 2026!");
-		// „wakacje"→„wakac", „nad" odpada (<3), „morzem"→„morze", „bałtyckim"→„bałty",
+		// „wakacje"→„wakac", „nad" zostaje (3 znaki), „morzem"→„morze", „bałtyckim"→„bałty",
 		// „2026" zostaje (4 znaki), max 12 unikalnych.
 		expect(tokens).toEqual(["wakac", "nad", "morze", "bałty", "2026"]);
 	});

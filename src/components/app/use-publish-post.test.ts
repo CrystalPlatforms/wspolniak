@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { QueryClient } from "@tanstack/react-query";
 import { postKeys } from "@/api/posts";
+import type { ExistingVideo, PendingVideo } from "@/components/app/composer-rules";
+import type { PostVideoEntry } from "@/db/posts/schema";
 import { MAX_DESCRIPTION_LENGTH } from "@/db/posts/schema";
 import { compressImage } from "@/images/compress";
 import { type ImageUploadProgress, UploadFlowError } from "@/images/upload";
@@ -10,7 +12,7 @@ import {
 	PUBLISH_BAR_DURATION_MS,
 	type PublishPostInput,
 	runPublishFlow,
-	uploadPostFilesForCreate,
+	uploadPostFiles,
 	uploadVideoPlan,
 	VideoNotConnectedError,
 } from "./use-publish-post";
@@ -31,6 +33,15 @@ function makeInput(overrides: Partial<PublishPostInput> = {}): PublishPostInput 
 		mentions: [],
 		...overrides,
 	};
+}
+
+/** Wideo z kompozytora (PendingVideo) — kafelkowe pola key/preview są tu nieistotne. */
+function pendingVideo(file: File, title: string): PendingVideo {
+	return { kind: "pending", key: `vid-${title}`, file, title, preview: "" };
+}
+
+function existingVideo(entry: PostVideoEntry): ExistingVideo {
+	return { kind: "existing", key: entry.youtubeVideoId, entry };
 }
 
 afterEach(() => {
@@ -120,7 +131,7 @@ describe("runPublishFlow", () => {
 		const file = new File([new Uint8Array(10)], "clip.mp4", { type: "video/mp4" });
 		const flow = runPublishFlow({
 			input: makeInput({
-				pendingVideos: [{ file, title: "Klip" }],
+				pendingVideos: [pendingVideo(file, "Klip")],
 			}),
 			navigate,
 			queryClient: qc,
@@ -186,10 +197,7 @@ describe("runPublishFlow", () => {
 
 		const flow = runPublishFlow({
 			input: makeInput({
-				pendingVideos: [
-					{ file: fileA, title: "A" },
-					{ file: fileB, title: "B" },
-				],
+				pendingVideos: [pendingVideo(fileA, "A"), pendingVideo(fileB, "B")],
 			}),
 			navigate,
 			queryClient: qc,
@@ -329,7 +337,7 @@ describe("runPublishFlow", () => {
 
 		await expect(
 			runPublishFlow({
-				input: makeInput({ pendingVideos: [{ file, title: "Klip" }] }),
+				input: makeInput({ pendingVideos: [pendingVideo(file, "Klip")] }),
 				navigate,
 				queryClient: qc,
 				createPostFn,
@@ -355,7 +363,7 @@ describe("runPublishFlow", () => {
 
 		await expect(
 			runPublishFlow({
-				input: makeInput({ pendingVideos: [{ file, title: "Klip" }] }),
+				input: makeInput({ pendingVideos: [pendingVideo(file, "Klip")] }),
 				navigate,
 				queryClient: qc,
 				createPostFn: vi.fn(),
@@ -567,7 +575,7 @@ describe("createPost", () => {
 	});
 });
 
-describe("uploadPostFilesForCreate", () => {
+describe("uploadPostFiles", () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
 	});
@@ -585,7 +593,7 @@ describe("uploadPostFilesForCreate", () => {
 			}),
 		);
 
-		await expect(uploadPostFilesForCreate([file])).resolves.toEqual([uploaded]);
+		await expect(uploadPostFiles([file])).resolves.toEqual([uploaded]);
 
 		expect(inits).toHaveLength(1);
 		expect(inits[0]?.method).toBe("POST");
@@ -604,7 +612,7 @@ describe("uploadPostFilesForCreate", () => {
 			})),
 		);
 
-		const error = await uploadPostFilesForCreate([file]).catch((e: unknown) => e);
+		const error = await uploadPostFiles([file]).catch((e: unknown) => e);
 
 		expect(error).toBeInstanceOf(UploadFlowError);
 		expect(error).toMatchObject({
@@ -620,19 +628,9 @@ describe("uploadVideoPlan (F3 #197)", () => {
 	it("passes existing through 1:1, uploads pending, preserves plan order", async () => {
 		const progress: { videoIndex: number; total: number; percent: number }[] = [];
 		const plan: Parameters<typeof uploadVideoPlan>[0] = [
-			{
-				kind: "existing",
-				entry: { youtubeVideoId: "yt-a", title: "A", thumbnailUrl: "https://t/a" },
-			},
-			{
-				kind: "pending",
-				file: new File([new Uint8Array(5)], "b.mp4", { type: "video/mp4" }),
-				title: "B",
-			},
-			{
-				kind: "existing",
-				entry: { youtubeVideoId: "yt-c", title: "C", thumbnailUrl: "https://t/c" },
-			},
+			existingVideo({ youtubeVideoId: "yt-a", title: "A", thumbnailUrl: "https://t/a" }),
+			pendingVideo(new File([new Uint8Array(5)], "b.mp4", { type: "video/mp4" }), "B"),
+			existingVideo({ youtubeVideoId: "yt-c", title: "C", thumbnailUrl: "https://t/c" }),
 		];
 
 		const entries = await uploadVideoPlan(

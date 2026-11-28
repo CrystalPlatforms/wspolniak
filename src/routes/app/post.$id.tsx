@@ -1,25 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { fetchPost, postKeys } from "@/api/posts";
 import { CommentSection, commentsQueryOptions } from "@/components/app/comment-section";
-import { POST_VIEW_STAGES, PostView } from "@/components/app/post-view";
+import { PostView } from "@/components/app/post-view";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useBootSequence } from "@/core/boot-sequence";
-
-function useIsDesktop() {
-	const [isDesktop, setIsDesktop] = useState(false);
-	useEffect(() => {
-		if (!window.matchMedia) return;
-		const mql = window.matchMedia("(min-width: 1024px)");
-		setIsDesktop(mql.matches);
-		const handler = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
-		mql.addEventListener("change", handler);
-		return () => mql.removeEventListener("change", handler);
-	}, []);
-	return isDesktop;
-}
 
 export const Route = createFileRoute("/app/post/$id")({
 	component: PostPage,
@@ -29,29 +15,15 @@ function PostPage() {
 	const { id } = Route.useParams();
 	const { session } = Route.useRouteContext();
 	const navigate = useNavigate();
-	const isDesktop = useIsDesktop();
 	const [lightboxOpen, setLightboxOpen] = useState(false);
 	const { data: response, isLoading } = useQuery({
 		queryKey: postKeys.detail(id),
 		queryFn: () => fetchPost(id),
 	});
 
-	// Choreografia (reviza: zero sztucznych czekań) — text → comments → photos.
 	// Komentarze pobierane RÓWNOLEGLE z postem (ten sam klucz co CommentSection —
-	// jeden fetch), gotowość = koniec pending (sukces lub błąd). Tekst NIE czeka
-	// na zdjęcia; zdjęcia fade'ują per-obraz (pierwszy obraz = etap terminalny,
-	// niczym już nie bramkowany).
+	// jeden fetch); gotowość = koniec pending (sukces lub błąd).
 	const commentsQuery = useQuery(commentsQueryOptions(id));
-	// Bramka zapamiętana per id posta — nawigacja do innego posta wraca do czekania.
-	const [firstImageLoadedFor, setFirstImageLoadedFor] = useState<string | null>(null);
-
-	const postData = response?.data;
-	const visible = useBootSequence(POST_VIEW_STAGES, {
-		photos: !postData || postData.images.length === 0 || firstImageLoadedFor === id,
-		comments: !commentsQuery.isPending,
-		text: true,
-	});
-	const handleFirstImageLoad = () => setFirstImageLoadedFor(id);
 
 	if (isLoading) {
 		return (
@@ -80,18 +52,9 @@ function PostPage() {
 		);
 	}
 
-	const commentSection = (
-		<div id="comments">
-			<CommentSection
-				postId={id}
-				currentUserId={session.userId}
-				currentUserName={session.name}
-				currentUserRole={session.role}
-				reveal={visible.comments}
-			/>
-		</div>
-	);
-
+	// Telefon: jedna kolumna, komentarze nad postem. Desktop (lg): post przyklejony
+	// po lewej (3/5), komentarze po prawej (2/5) — kolejność DOM jak na desktopie,
+	// telefon przestawia post na dół (`order-last`).
 	return (
 		<div className="bg-background">
 			{!lightboxOpen && (
@@ -107,38 +70,8 @@ function PostPage() {
 				</div>
 			)}
 
-			{isDesktop ? (
-				<div className="mx-auto max-w-5xl px-4 py-6">
-					<div style={{ display: "flex", gap: "1.5rem" }}>
-						<div
-							style={{
-								flex: "3",
-								minWidth: 0,
-								position: "sticky",
-								top: "4rem",
-								alignSelf: "flex-start",
-								maxHeight: "calc(100vh - 5rem)",
-								overflowY: "auto",
-							}}
-						>
-							<PostView
-								post={response.data}
-								imageAccountHash={response.meta.imageAccountHash}
-								currentUserId={session.userId}
-								currentUserRole={session.role}
-								onDeleted={() => navigate({ to: "/app" })}
-								onLightboxChange={setLightboxOpen}
-								revealText={visible.text}
-								onFirstImageLoad={handleFirstImageLoad}
-							/>
-						</div>
-						<div style={{ flex: "2", minWidth: 0 }}>{commentSection}</div>
-					</div>
-				</div>
-			) : (
-				<div className="mx-auto max-w-2xl px-4 py-4 pb-50">
-					{commentSection}
-					<hr className="my-4 border-border" />
+			<div className="mx-auto flex max-w-2xl flex-col px-4 pt-4 pb-50 lg:max-w-5xl lg:flex-row lg:gap-6 lg:pt-6 lg:pb-6">
+				<div className="order-last min-w-0 lg:order-none lg:sticky lg:top-16 lg:max-h-[calc(100vh-5rem)] lg:flex-3 lg:self-start lg:overflow-y-auto">
 					<PostView
 						post={response.data}
 						imageAccountHash={response.meta.imageAccountHash}
@@ -146,11 +79,19 @@ function PostPage() {
 						currentUserRole={session.role}
 						onDeleted={() => navigate({ to: "/app" })}
 						onLightboxChange={setLightboxOpen}
-						revealText={visible.text}
-						onFirstImageLoad={handleFirstImageLoad}
 					/>
 				</div>
-			)}
+				<div id="comments" className="min-w-0 lg:flex-2">
+					<CommentSection
+						postId={id}
+						currentUserId={session.userId}
+						currentUserName={session.name}
+						currentUserRole={session.role}
+						reveal={!commentsQuery.isPending}
+					/>
+				</div>
+				<hr className="my-4 border-border lg:hidden" />
+			</div>
 		</div>
 	);
 }

@@ -59,7 +59,7 @@ describe("optimisticCommentMutation", () => {
 		const mutation = optimisticCommentMutation(queryClient, postId, currentUser);
 		const context = await mutation.onMutate?.("New comment");
 
-		await mutation.onError?.(new Error("Network error"), "New comment", context);
+		await mutation.onError?.(new Error("Network error"), context);
 
 		const cache = queryClient.getQueryData<CommentThread[]>(commentKeys.list(postId));
 		expect(cache).toEqual([existingComment]);

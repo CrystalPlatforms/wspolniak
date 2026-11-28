@@ -2,11 +2,11 @@
 import type { InferSelectModel } from "drizzle-orm";
 import { and, count, eq, isNotNull, isNull } from "drizzle-orm";
 import { users } from "@/db/identity/table";
+import { firstRow, requireRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
-import type { ReactionType } from "./table";
-import { postReactions } from "./table";
+import { postReactions, type ReactionType } from "./table";
 
-export type PostReaction = InferSelectModel<typeof postReactions>;
+type PostReaction = InferSelectModel<typeof postReactions>;
 
 export type ReactionTarget =
 	| { kind: "post"; postId: string }
@@ -37,10 +37,9 @@ function targetCommentId(target: ReactionTarget): string | null {
 
 export async function upsertReaction(input: UpsertReactionInput): Promise<PostReaction> {
 	const { target, userId, reactionType } = input;
-	const db = getDb();
 	const commentId = targetCommentId(target);
 
-	const rows = await db
+	const rows = await getDb()
 		.insert(postReactions)
 		.values({
 			id: crypto.randomUUID(),
@@ -62,15 +61,11 @@ export async function upsertReaction(input: UpsertReactionInput): Promise<PostRe
 		})
 		.returning();
 
-	const row = rows[0];
-	if (!row) throw new Error("upsertReaction: no rows returned");
-	return row;
+	return requireRow(rows, "upsertReaction");
 }
 
 export async function deleteReaction(target: ReactionTarget, userId: string): Promise<boolean> {
-	const db = getDb();
-
-	const rows = await db
+	const rows = await getDb()
 		.delete(postReactions)
 		.where(and(targetWhere(target), eq(postReactions.userId, userId)))
 		.returning();
@@ -87,9 +82,7 @@ function targetWhere(target: ReactionTarget) {
 export async function getReactionCounts(
 	target: ReactionTarget,
 ): Promise<Map<ReactionType, number>> {
-	const db = getDb();
-
-	const rows = await db
+	const rows = await getDb()
 		.select({ reactionType: postReactions.reactionType, count: count() })
 		.from(postReactions)
 		.where(targetWhere(target))
@@ -106,20 +99,16 @@ export async function getUserReaction(
 	target: ReactionTarget,
 	userId: string,
 ): Promise<PostReaction | null> {
-	const db = getDb();
-
-	const rows = await db
+	const rows = await getDb()
 		.select()
 		.from(postReactions)
 		.where(and(targetWhere(target), eq(postReactions.userId, userId)));
 
-	return rows[0] ?? null;
+	return firstRow(rows);
 }
 
 export async function getReactionsWithUsers(target: ReactionTarget): Promise<ReactionWithUser[]> {
-	const db = getDb();
-
-	const rows = await db
+	const rows = await getDb()
 		.select({
 			id: postReactions.id,
 			postId: postReactions.postId,

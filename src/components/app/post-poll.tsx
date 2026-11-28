@@ -129,7 +129,7 @@ export function PostPoll({ postId, poll }: PostPollProps) {
 							    (reviza #245 — ciemny primary na 10% ginął na ciemnym tle). */}
 							<span
 								aria-hidden="true"
-								className="absolute inset-y-0 left-0 w-full origin-left bg-(--poll-result-bar) transition-transform duration-300"
+								className="absolute inset-y-0 left-0 w-full origin-left bg-poll-result-bar transition-transform duration-300"
 								style={{ transform: `scaleX(${pct / 100})` }}
 							/>
 							{mine && (

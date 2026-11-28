@@ -12,35 +12,22 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AddToAlbumButton } from "@/components/app/add-to-album-button";
-// Klasa .skeleton (shimmer) — jawny import, żeby szkielet miał style niezależnie
-// od tego, co jeszcze jest na stronie (lightbox żyje w portalu na body).
-import "@/components/app/post-card-skeleton.css";
+import { imageDownloadFilename, type LightboxImage } from "@/components/app/post-media";
 import { Loader } from "@/components/ui/loader";
-import { downloadImage, isAndroidWrapper, saveBlobViaBridge } from "@/lib/download-image";
+import { downloadImage } from "@/lib/download-image";
 import { clampOffset, MAX_ZOOM, MIN_ZOOM, usePinchZoom } from "./use-pinch-zoom";
-
-interface LightboxImage {
-	id: string;
-	src: string;
-	alt: string;
-	/** Obecne -> przycisk "Dodaj do albumu" przy obrazie (#171, mount w PostView). */
-	cfImageId?: string;
-}
 
 interface ImageLightboxProps {
 	images: LightboxImage[];
 	initialIndex?: number;
 	open: boolean;
 	onClose: () => void;
-	/**
-	 * Wlacza "Dodaj do albumu" dla obrazow z cfImageId (#171). Domylnie off -
-	 * wlacza tylko PostView; lightbox albumu i feedu nie pozycza.
-	 */
-	canAddToAlbum?: boolean;
 }
 
 const SWIPE_THRESHOLD = 50;
 const ZOOM_STEP = 1;
+/** Czas fade-out przy zamykaniu — musi zgrać się z `duration-150` na nakładce. */
+const CLOSE_ANIMATION_MS = 150;
 
 interface LightboxTopControlsProps {
 	image: LightboxImage;
@@ -106,13 +93,7 @@ function LightboxTopControls({
 	);
 }
 
-export function ImageLightbox({
-	images,
-	initialIndex = 0,
-	open,
-	onClose,
-	canAddToAlbum = false,
-}: ImageLightboxProps) {
+export function ImageLightbox({ images, initialIndex = 0, open, onClose }: ImageLightboxProps) {
 	const [visible, setVisible] = useState(false);
 	const [animatingOut, setAnimatingOut] = useState(false);
 	const [currentIndex, setCurrentIndex] = useState(initialIndex);
@@ -139,6 +120,7 @@ export function ImageLightbox({
 	const [isPanning, setIsPanning] = useState(false);
 	const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 	const wheelAccumRef = useRef(0);
+	const closeTimerRef = useRef<number | null>(null);
 	const imgRef = useRef<HTMLImageElement>(null);
 	const panStartRef = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(
 		null,
@@ -174,14 +156,26 @@ export function ImageLightbox({
 		setZoom(MIN_ZOOM);
 	}, [images.length]);
 
+	// Zamknięcie czeka na fade-out; timer trzymany w refie, by odmontowanie lub
+	// ponowne otwarcie w trakcie animacji mogło go odwołać (nie zamyka nowego kadru).
+	const cancelPendingClose = useCallback(() => {
+		if (closeTimerRef.current === null) return;
+		window.clearTimeout(closeTimerRef.current);
+		closeTimerRef.current = null;
+	}, []);
+
 	const handleClose = useCallback(() => {
+		cancelPendingClose();
 		setAnimatingOut(true);
-		setTimeout(() => {
+		closeTimerRef.current = window.setTimeout(() => {
+			closeTimerRef.current = null;
 			setVisible(false);
 			setAnimatingOut(false);
 			onClose();
-		}, 150);
-	}, [onClose]);
+		}, CLOSE_ANIMATION_MS);
+	}, [cancelPendingClose, onClose]);
+
+	useEffect(() => cancelPendingClose, [cancelPendingClose]);
 
 	const handleKeyDown = useCallback(
 		(e: KeyboardEvent) => {
@@ -208,6 +202,7 @@ export function ImageLightbox({
 	// Block page scroll and listen for keyboard/wheel
 	useEffect(() => {
 		if (!open) return;
+		cancelPendingClose();
 		setVisible(true);
 		setAnimatingOut(false);
 		setCurrentIndex(initialIndex);
@@ -240,7 +235,7 @@ export function ImageLightbox({
 			document.removeEventListener("mousemove", handleMouseMove);
 			document.removeEventListener("mouseup", handleMouseUp);
 		};
-	}, [open, initialIndex, handleKeyDown, handleWheel]);
+	}, [open, initialIndex, handleKeyDown, handleWheel, cancelPendingClose]);
 
 	const handleTouchStart = (e: React.TouchEvent) => {
 		if (e.touches.length === 2) {
@@ -326,7 +321,7 @@ export function ImageLightbox({
 	const isOpen = open && !animatingOut;
 	const clamped = zoom > MIN_ZOOM ? clampToFrame(offset, zoom) : { x: 0, y: 0 };
 	// Jedna flaga zamiast warunku w JSX (limit zlozonosci biome).
-	const showAddToAlbum = canAddToAlbum && typeof image.cfImageId === "string";
+	const showAddToAlbum = typeof image.cfImageId === "string";
 
 	const slideClass =
 		slideDirection === "right"
@@ -408,13 +403,10 @@ export function ImageLightbox({
 				onDownload={() => {
 					setDownloading(true);
 					setDownloadProgress(0);
-					downloadImage(
-						image.src,
-						`wspolniak-${image.id}.jpg`,
-						(loaded, total) => setDownloadProgress(Math.round((loaded / total) * 100)),
-						// Powłoka Androida (#225): blob mostkiem do MediaStore — zero
-						// nawigacji, lightbox zostaje. Przeglądarka: bez saveOverride.
-						isAndroidWrapper() ? saveBlobViaBridge : undefined,
+					// W powłoce Androida (#225) zapis idzie mostkiem do MediaStore bez nawigacji,
+					// więc lightbox zostaje na miejscu.
+					downloadImage(image.src, imageDownloadFilename(image.id), (loaded, total) =>
+						setDownloadProgress(Math.round((loaded / total) * 100)),
 					).finally(() => setDownloading(false));
 				}}
 				onClose={handleClose}

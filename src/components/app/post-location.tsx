@@ -12,6 +12,11 @@ export function mapLinkFor(location: { lat: number; lng: number }): string {
 	return `https://www.google.com/maps/search/?api=1&query=${location.lat},${location.lng}`;
 }
 
+/** Współrzędne do wyświetlenia: 5 miejsc po przecinku, przecinek jako separator. */
+export function formatCoordinates(location: { lat: number; lng: number }): string {
+	return `${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}`;
+}
+
 interface PostLocationProps {
 	location: PostLocationPayload;
 }
@@ -23,7 +28,7 @@ interface PostLocationProps {
  * posta — kafle dławiłyby feed (odrzucone w PRD).
  */
 export function PostLocation({ location }: PostLocationProps) {
-	const coords = `${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}`;
+	const coords = formatCoordinates(location);
 	return (
 		<AttachmentCard
 			icon={IconMapPin}

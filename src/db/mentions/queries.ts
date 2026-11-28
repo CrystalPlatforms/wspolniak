@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { InferInsertModel, InferSelectModel } from "drizzle-orm";
+import type { InferSelectModel } from "drizzle-orm";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db/setup";
 import { mentions } from "./table";
 
-export type Mention = InferSelectModel<typeof mentions>;
-export type NewMention = InferInsertModel<typeof mentions>;
+type MentionRow = InferSelectModel<typeof mentions>;
 
 /**
  * Bulk-insert wierszy mentions — jeden na (wspomniany userId).
@@ -19,7 +18,7 @@ export async function createMentions(input: {
 	postId: string;
 	commentId: string | null;
 	userIds: string[];
-}): Promise<Mention[]> {
+}): Promise<MentionRow[]> {
 	const userIds = [...new Set(input.userIds)];
 	if (userIds.length === 0) return [];
 

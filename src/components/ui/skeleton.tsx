@@ -2,7 +2,7 @@
 import { cn } from "@/lib/utils";
 
 /**
- * Prymityw skeletona — TEN SAM styl co wszędzie (.skeleton z post-card-skeleton.css:
+ * Prymityw skeletona — TEN SAM styl co wszędzie (.skeleton z styles.css:
  * ten sam shimmer, kolory i animacja). Od revizy usera zastępuje spinnerowe stany
  * ładowania EKRANÓW — spany wewnątrz przycisków (mutacje) zostają Loaderem.
  */

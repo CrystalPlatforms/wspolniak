@@ -2,7 +2,7 @@
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { AppError } from "@/core/errors";
-import type { SessionPayload } from "@/db/identity/session";
+import type { SessionPayload } from "@/db/identity";
 import { authMiddleware } from "@/hono/middleware/auth";
 
 export type AppEnv = { Bindings: Env; Variables: { user?: SessionPayload } };

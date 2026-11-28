@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { InferSelectModel } from "drizzle-orm";
 import { and, asc, eq, ilike, isNull } from "drizzle-orm";
+import { firstRow, requireRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
 import { generateToken } from "./crypto";
 import { type SessionPayload, verifySessionCookie } from "./session";
@@ -15,14 +16,12 @@ interface CreateUserInput {
 }
 
 export async function createUser(input: CreateUserInput) {
-	const id = crypto.randomUUID();
 	const rows = await getDb()
 		.insert(users)
-		.values({ id, ...input })
+		.values({ id: crypto.randomUUID(), ...input })
 		.returning();
-	const row = rows[0];
-	if (!row) throw new Error("createUser: insert returned no rows");
-	return row;
+
+	return requireRow(rows, "createUser");
 }
 
 export async function createMember(name: string) {
@@ -47,9 +46,8 @@ export async function softDeleteMember(userId: string) {
 
 export async function updateMemberName(userId: string, name: string): Promise<User> {
 	const rows = await getDb().update(users).set({ name }).where(eq(users.id, userId)).returning();
-	const row = rows[0];
-	if (!row) throw new Error("updateMemberName: update returned no rows");
-	return row;
+
+	return requireRow(rows, "updateMemberName");
 }
 
 export async function findActiveUserById(id: string): Promise<User | null> {
@@ -57,7 +55,8 @@ export async function findActiveUserById(id: string): Promise<User | null> {
 		.select()
 		.from(users)
 		.where(and(eq(users.id, id), isNull(users.deletedAt)));
-	return rows[0] ?? null;
+
+	return firstRow(rows);
 }
 
 /**
@@ -80,12 +79,13 @@ export async function findUserByTokenHash(tokenHash: string): Promise<User | nul
 		.select()
 		.from(users)
 		.where(and(eq(users.tokenHash, tokenHash), isNull(users.deletedAt)));
-	return rows[0] ?? null;
+
+	return firstRow(rows);
 }
 
 /**
- * Jedyny aktywny admin (role='admin', niezablokowany). Używane przez cron
- * kalendarza jako autor postów "D-0". Brak admina → null (bieg pomijany).
+ * Jedyny aktywny admin (role='admin', niezablokowany): autor postów "D-0" crona
+ * kalendarza i logowanie admina kodem dostępu. Brak admina → null.
  */
 export async function getActiveAdmin(): Promise<User | null> {
 	const rows = await getDb()
@@ -93,7 +93,8 @@ export async function getActiveAdmin(): Promise<User | null> {
 		.from(users)
 		.where(and(eq(users.role, "admin"), isNull(users.deletedAt)))
 		.limit(1);
-	return rows[0] ?? null;
+
+	return firstRow(rows);
 }
 
 export interface MemberOption {
@@ -101,11 +102,10 @@ export interface MemberOption {
 	name: string;
 }
 
-/**
- * Aktywni członkowie do dropdownu @mention. Opcjonalnie filtrowani po imieniu
- * (case-insensitive, contains). Limit 20 — dropdown pokazuje pierwsze trafienia,
- * co wystarcza dla rodzinnej apki i chroni przed zbyt dużym payloadem.
- */
+/** Dropdown @mention pokazuje pierwsze tyle trafień — rodzina, nie katalog. */
+const MEMBER_SUGGESTION_LIMIT = 20;
+
+/** Aktywni członkowie do dropdownu @mention, opcjonalnie filtrowani po imieniu (case-insensitive, contains). */
 export async function listMembersForMentions(query?: string): Promise<MemberOption[]> {
 	const trimmed = query?.trim() ?? "";
 	const condition = trimmed
@@ -117,5 +117,5 @@ export async function listMembersForMentions(query?: string): Promise<MemberOpti
 		.from(users)
 		.where(condition)
 		.orderBy(asc(users.name))
-		.limit(20);
+		.limit(MEMBER_SUGGESTION_LIMIT);
 }

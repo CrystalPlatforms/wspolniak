@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { BookmarkButton } from "./bookmark-button";
@@ -137,16 +137,24 @@ describe("BookmarkButton (interaction)", () => {
 		expect(await screen.findByRole("button", { name: /usuń z biblioteki/i })).toBeDefined();
 	});
 
-	it("plays a pop animation on the icon when the bookmark is toggled", async () => {
+	it("animacja „pop” po kliknięciu nie zostawia timera po odmontowaniu", async () => {
 		vi.stubGlobal("fetch", mockBookmarksFetch([]));
-
-		render(<BookmarkButton postId="post-1" />, { wrapper: createWrapper() });
-
+		const { unmount } = render(<BookmarkButton postId="post-1" />, { wrapper: createWrapper() });
 		const button = await screen.findByRole("button", { name: /zapisz do biblioteki/i });
-		await userEvent.click(button);
+		const setTimeoutSpy = vi.spyOn(window, "setTimeout");
+		const clearTimeoutSpy = vi.spyOn(window, "clearTimeout");
 
-		// Subtelna animacja „pop" aplikowana na ikonie przy przełączeniu (#125).
-		expect(button.querySelector("svg")?.style.animation).toContain("bookmark-pop");
+		fireEvent.click(button);
+
+		// Koniec animacji „pop" (#125) to jedyny timer dłuższy niż tick — po kliku wisi…
+		const popCall = setTimeoutSpy.mock.calls.findIndex(([, delay]) => delay === 320);
+		expect(popCall).toBeGreaterThanOrEqual(0);
+		const popTimer = setTimeoutSpy.mock.results[popCall]?.value;
+
+		// …a odmontowanie go odwołuje, zamiast strzelać w nieistniejący komponent.
+		clearTimeoutSpy.mockClear();
+		unmount();
+		expect(clearTimeoutSpy).toHaveBeenCalledWith(popTimer);
 	});
 });
 

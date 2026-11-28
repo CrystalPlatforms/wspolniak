@@ -12,7 +12,6 @@ vi.mock("@/db/posts/queries", () => ({
 vi.mock("@/db/comments/queries", () => ({
 	MAX_REPLIES_PER_COMMENT: 5,
 	createComment: vi.fn(),
-	createReply: vi.fn(),
 	countRepliesByComment: vi.fn(),
 	listCommentsByPost: vi.fn(),
 	getCommentById: vi.fn(),
@@ -33,7 +32,6 @@ import { notifyMentions, notifyNewComment } from "@/core/notify";
 import {
 	countRepliesByComment,
 	createComment,
-	createReply,
 	getCommentById,
 	listCommentsByPost,
 	softDeleteComment,
@@ -46,7 +44,6 @@ import commentsEndpoint from "./comments";
 
 const mockGetPost = vi.mocked(getPostById);
 const mockCreateComment = vi.mocked(createComment);
-const mockCreateReply = vi.mocked(createReply);
 const mockCountReplies = vi.mocked(countRepliesByComment);
 const mockListComments = vi.mocked(listCommentsByPost);
 const mockGetComment = vi.mocked(getCommentById);
@@ -504,7 +501,7 @@ describe("POST /api/app/posts/:postId/comments/:commentId/replies", () => {
 		mockGetPost.mockResolvedValue(samplePost);
 		mockGetComment.mockResolvedValue(sampleComment);
 		mockCountReplies.mockResolvedValue(0);
-		mockCreateReply.mockResolvedValue({
+		mockCreateComment.mockResolvedValue({
 			...sampleComment,
 			id: "reply-1",
 			parentId: "comment-1",
@@ -526,7 +523,7 @@ describe("POST /api/app/posts/:postId/comments/:commentId/replies", () => {
 		const json = (await res.json()) as { data: { id: string; parentId: string } };
 		expect(json.data.id).toBe("reply-1");
 		expect(json.data.parentId).toBe("comment-1");
-		expect(mockCreateReply).toHaveBeenCalledWith({
+		expect(mockCreateComment).toHaveBeenCalledWith({
 			postId: "post-1",
 			parentId: "comment-1",
 			authorId: "u1",
@@ -549,7 +546,7 @@ describe("POST /api/app/posts/:postId/comments/:commentId/replies", () => {
 		);
 
 		expect(res.status).toBe(404);
-		expect(mockCreateReply).not.toHaveBeenCalled();
+		expect(mockCreateComment).not.toHaveBeenCalled();
 	});
 
 	it("returns 404 when parent comment does not exist", async () => {
@@ -568,7 +565,7 @@ describe("POST /api/app/posts/:postId/comments/:commentId/replies", () => {
 		);
 
 		expect(res.status).toBe(404);
-		expect(mockCreateReply).not.toHaveBeenCalled();
+		expect(mockCreateComment).not.toHaveBeenCalled();
 	});
 
 	it("returns 404 when parent comment belongs to a different post", async () => {
@@ -587,7 +584,7 @@ describe("POST /api/app/posts/:postId/comments/:commentId/replies", () => {
 		);
 
 		expect(res.status).toBe(404);
-		expect(mockCreateReply).not.toHaveBeenCalled();
+		expect(mockCreateComment).not.toHaveBeenCalled();
 	});
 
 	it("returns 422 when replying to a reply (reply-on-reply forbidden)", async () => {
@@ -607,7 +604,7 @@ describe("POST /api/app/posts/:postId/comments/:commentId/replies", () => {
 		);
 
 		expect(res.status).toBe(422);
-		expect(mockCreateReply).not.toHaveBeenCalled();
+		expect(mockCreateComment).not.toHaveBeenCalled();
 	});
 
 	it("returns 422 when reply limit (5) is reached", async () => {
@@ -627,7 +624,7 @@ describe("POST /api/app/posts/:postId/comments/:commentId/replies", () => {
 		);
 
 		expect(res.status).toBe(422);
-		expect(mockCreateReply).not.toHaveBeenCalled();
+		expect(mockCreateComment).not.toHaveBeenCalled();
 	});
 
 	it("returns 400 when body is empty", async () => {
@@ -647,7 +644,7 @@ describe("POST /api/app/posts/:postId/comments/:commentId/replies", () => {
 		);
 
 		expect(res.status).toBe(400);
-		expect(mockCreateReply).not.toHaveBeenCalled();
+		expect(mockCreateComment).not.toHaveBeenCalled();
 	});
 
 	it("returns 401 without session", async () => {
@@ -760,7 +757,7 @@ describe("POST /api/app/posts/:postId/comments/:commentId/replies — mentions",
 		mockGetPost.mockResolvedValue(samplePost);
 		mockGetComment.mockResolvedValue(sampleComment);
 		mockCountReplies.mockResolvedValue(0);
-		mockCreateReply.mockResolvedValue({ ...sampleComment, id: "reply-1", parentId: "comment-1" });
+		mockCreateComment.mockResolvedValue({ ...sampleComment, id: "reply-1", parentId: "comment-1" });
 
 		const api = createApi();
 		const res = await api.request(

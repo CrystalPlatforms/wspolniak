@@ -5,10 +5,11 @@ import { useQuery } from "@tanstack/react-query";
 import { bookmarkKeys, fetchBookmarks } from "@/api/bookmarks";
 import { PostCard } from "@/components/app/post-card";
 import { PENDING_SKELETONS, PostCardSkeleton } from "@/components/app/post-card-skeleton";
+import type { Role } from "@/db/identity/table";
 
 interface BookmarksListProps {
 	currentUserId: string;
-	currentUserRole: string;
+	currentUserRole: Role;
 }
 
 /**

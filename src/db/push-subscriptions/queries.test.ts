@@ -1,123 +1,188 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { getActiveSubscriptions, saveSubscription } from "./queries";
+// @vitest-environment node
+import { eq } from "drizzle-orm";
+import { seedRow, seedUser, setupTestDb, testDb } from "@/test/db";
+import {
+	deleteSubscriptionByEndpoint,
+	getActiveSubscriptions,
+	getSubscriptionsByUserId,
+	saveSubscription,
+} from "./queries";
 import { pushSubscriptions } from "./table";
 
-vi.mock("@/db/setup", () => ({
-	getDb: vi.fn(),
-}));
+setupTestDb();
 
-import type { SQL } from "drizzle-orm";
-import { getTableColumns } from "drizzle-orm";
-import { PgDialect } from "drizzle-orm/pg-core";
-import { users } from "@/db/identity/table";
-import { getDb } from "@/db/setup";
+vi.mock("@/db/setup", async () => {
+	const { testDb } = await import("@/test/db");
+	return { getDb: () => testDb() };
+});
 
-const mockGetDb = vi.mocked(getDb);
+const ENDPOINT = "https://web.push.apple.com/new-endpoint";
 
-/** Renderuje wyrażenie Drizzle do tekstu SQL — asercje czytelne zamiast porównywania struktur. */
-function sqlText(fragment: SQL): string {
-	return new PgDialect().sqlToQuery(fragment).sql;
+async function seedSubscription(
+	userId: string,
+	endpoint: string,
+	overrides: { p256dh?: string; auth?: string } = {},
+) {
+	return seedRow(pushSubscriptions, {
+		id: crypto.randomUUID(),
+		userId,
+		endpoint,
+		p256dh: overrides.p256dh ?? "p1",
+		auth: overrides.auth ?? "a1",
+	});
 }
 
-function setupDbMocks() {
-	const deleteWhere = vi.fn().mockResolvedValue([]);
-	const deleteFrom = vi.fn().mockReturnValue({ where: deleteWhere });
-	const deleteFn = vi.fn().mockReturnValue({ where: deleteWhere, from: deleteFrom });
+function endpoints(rows: { endpoint: string }[]) {
+	return rows.map((row) => row.endpoint);
+}
 
-	const returning = vi.fn().mockResolvedValue([
-		{
-			id: "sub-id",
-			userId: "user-1",
-			endpoint: "https://web.push.apple.com/new-endpoint",
-			p256dh: "p1",
-			auth: "a1",
-			createdAt: new Date(),
-		},
-	]);
-	const onConflictDoUpdate = vi.fn().mockReturnValue({ returning });
-	const values = vi.fn().mockReturnValue({ onConflictDoUpdate });
-	const insert = vi.fn().mockReturnValue({ values });
-
-	mockGetDb.mockReturnValue({ delete: deleteFn, insert } as never);
-
-	return { deleteFn, deleteWhere, insert, values, onConflictDoUpdate, returning };
+async function storedSubscriptions() {
+	return testDb().select().from(pushSubscriptions).orderBy(pushSubscriptions.endpoint);
 }
 
 describe("saveSubscription", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
+	it("stores the subscription and returns the stored row", async () => {
+		const user = await seedUser();
 
-	it("deletes any existing subscriptions for the same user before inserting (avoids stale duplicates)", async () => {
-		const mocks = setupDbMocks();
-
-		await saveSubscription({
-			userId: "user-1",
-			endpoint: "https://web.push.apple.com/new-endpoint",
+		const saved = await saveSubscription({
+			userId: user.id,
+			endpoint: ENDPOINT,
 			p256dh: "p1",
 			auth: "a1",
 		});
 
-		expect(mocks.deleteFn).toHaveBeenCalledWith(pushSubscriptions);
-		expect(mocks.deleteWhere).toHaveBeenCalled();
-		expect(mocks.insert).toHaveBeenCalledWith(pushSubscriptions);
-
-		// Order matters: delete must complete before insert so the user isn't
-		// briefly without any subscription if both are running concurrently.
-		const deleteCallOrder = mocks.deleteFn.mock.invocationCallOrder[0] ?? Infinity;
-		const insertCallOrder = mocks.insert.mock.invocationCallOrder[0] ?? -1;
-		expect(deleteCallOrder).toBeLessThan(insertCallOrder);
-	});
-
-	it("returns the inserted/updated subscription row", async () => {
-		setupDbMocks();
-
-		const result = await saveSubscription({
-			userId: "user-1",
-			endpoint: "https://web.push.apple.com/new-endpoint",
+		expect(saved).toMatchObject({
+			userId: user.id,
+			endpoint: ENDPOINT,
 			p256dh: "p1",
 			auth: "a1",
 		});
+		expect(await storedSubscriptions()).toEqual([saved]);
+	});
 
-		expect(result.endpoint).toBe("https://web.push.apple.com/new-endpoint");
-		expect(result.userId).toBe("user-1");
+	it("replaces the user's other subscriptions, so one device per user", async () => {
+		const user = await seedUser();
+		await seedSubscription(user.id, "https://web.push.apple.com/stale-1");
+		await seedSubscription(user.id, "https://web.push.apple.com/stale-2");
+
+		await saveSubscription({ userId: user.id, endpoint: ENDPOINT, p256dh: "p1", auth: "a1" });
+
+		expect(endpoints(await storedSubscriptions())).toEqual([ENDPOINT]);
+	});
+
+	it("leaves other users' subscriptions alone", async () => {
+		const user = await seedUser();
+		const other = await seedUser();
+		const foreign = await seedSubscription(other.id, "https://web.push.other/keep");
+
+		await saveSubscription({ userId: user.id, endpoint: ENDPOINT, p256dh: "p1", auth: "a1" });
+
+		expect(await storedSubscriptions()).toEqual([
+			expect.objectContaining({ endpoint: ENDPOINT }),
+			foreign,
+		]);
+	});
+
+	it("updates the keys and the owner when the same endpoint subscribes again", async () => {
+		const first = await seedUser();
+		const second = await seedUser();
+		await saveSubscription({ userId: first.id, endpoint: ENDPOINT, p256dh: "old", auth: "old" });
+
+		const saved = await saveSubscription({
+			userId: second.id,
+			endpoint: ENDPOINT,
+			p256dh: "new",
+			auth: "new",
+		});
+
+		expect(saved).toMatchObject({ userId: second.id, p256dh: "new", auth: "new" });
+		expect(await storedSubscriptions()).toEqual([saved]);
+	});
+});
+
+describe("deleteSubscriptionByEndpoint", () => {
+	it("removes the subscription with that endpoint and reports true", async () => {
+		const user = await seedUser();
+		await seedSubscription(user.id, ENDPOINT);
+		const kept = await seedSubscription(user.id, "https://web.push.other/keep");
+
+		expect(await deleteSubscriptionByEndpoint(ENDPOINT)).toBe(true);
+		expect(await storedSubscriptions()).toEqual([kept]);
+	});
+
+	it("reports false when no subscription uses the endpoint", async () => {
+		expect(await deleteSubscriptionByEndpoint("https://web.push.other/none")).toBe(false);
 	});
 });
 
 describe("getActiveSubscriptions", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
+	it("returns the subscriptions of every active member except the excluded user", async () => {
+		const author = await seedUser();
+		const member = await seedUser();
+		const other = await seedUser();
+		const mine = await seedSubscription(author.id, "https://web.push/mine");
+		const theirs = await seedSubscription(member.id, "https://web.push/theirs");
+		const others = await seedSubscription(other.id, "https://web.push/others");
+
+		const result = await getActiveSubscriptions(author.id);
+
+		expect(result).toEqual([theirs, others]);
+		expect(endpoints(result)).not.toContain(mine.endpoint);
 	});
 
-	it("joins users and skips soft-deleted members — removed members get no pushes", async () => {
-		const row = {
-			id: "sub-id",
-			userId: "user-2",
-			endpoint: "https://web.push.apple.com/other",
-			p256dh: "p2",
-			auth: "a2",
-			createdAt: new Date(),
-		};
-		const where = vi.fn().mockResolvedValue([row]);
-		const innerJoin = vi.fn().mockReturnValue({ where });
-		const from = vi.fn().mockReturnValue({ innerJoin });
-		const select = vi.fn().mockReturnValue({ from });
-		mockGetDb.mockReturnValue({ select } as never);
+	it("skips the subscriptions of removed members — their devices get no pushes", async () => {
+		const author = await seedUser();
+		const removed = await seedUser({ deletedAt: new Date() });
+		const live = await seedUser();
+		await seedSubscription(removed.id, "https://web.push/removed");
+		const kept = await seedSubscription(live.id, "https://web.push/live");
 
-		const result = await getActiveSubscriptions("user-1");
+		const result = await getActiveSubscriptions(author.id);
 
-		expect(result).toEqual([row]);
-		// Jawnie kolumny subskrypcji — join nie może dokleić kolumn users do wiersza.
-		expect(select).toHaveBeenCalledWith(getTableColumns(pushSubscriptions));
-		expect(from).toHaveBeenCalledWith(pushSubscriptions);
-		const [joinedTable, onClause] = innerJoin.mock.calls[0] ?? [];
-		expect(joinedTable).toBe(users);
-		expect(sqlText(onClause)).toBe('"push_subscriptions"."user_id" = "users"."id"');
-		const [whereClause] = where.mock.calls[0] ?? [];
-		const compiled = new PgDialect().sqlToQuery(whereClause);
-		expect(compiled.sql).toBe(
-			'("push_subscriptions"."user_id" <> $1 and "users"."deleted_at" is null)',
-		);
-		expect(compiled.params).toEqual(["user-1"]);
+		expect(result).toEqual([kept]);
+	});
+
+	it("returns only the subscription columns — the joined user row stays out", async () => {
+		const author = await seedUser({ tokenHash: "secret-token-hash" });
+		const member = await seedUser({ tokenHash: "member-token-hash" });
+		const subscription = await seedSubscription(member.id, "https://web.push/theirs");
+
+		const [row, ...rest] = await getActiveSubscriptions(author.id);
+
+		expect(rest).toEqual([]);
+		expect(row).toEqual(subscription);
+		expect(Object.keys(row ?? {}).sort()).toEqual([
+			"auth",
+			"createdAt",
+			"endpoint",
+			"id",
+			"p256dh",
+			"userId",
+		]);
+	});
+});
+
+describe("getSubscriptionsByUserId", () => {
+	it("returns every subscription of the user", async () => {
+		const user = await seedUser();
+		await seedSubscription(user.id, "https://web.push/a");
+		const other = await seedUser();
+		await seedSubscription(other.id, "https://web.push/b");
+
+		expect(endpoints(await getSubscriptionsByUserId(user.id))).toEqual(["https://web.push/a"]);
+		expect(await getSubscriptionsByUserId("u-none")).toEqual([]);
+	});
+
+	it("returns nothing for a removed member — targeted pushes must not reach them either", async () => {
+		const removed = await seedUser({ deletedAt: new Date() });
+		await seedSubscription(removed.id, "https://web.push/removed");
+		const stored = await testDb()
+			.select()
+			.from(pushSubscriptions)
+			.where(eq(pushSubscriptions.userId, removed.id));
+		expect(stored).toHaveLength(1);
+
+		expect(await getSubscriptionsByUserId(removed.id)).toEqual([]);
 	});
 });

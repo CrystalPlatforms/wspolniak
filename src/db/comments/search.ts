@@ -2,8 +2,8 @@
 import { and, desc, eq, ilike, isNull, or } from "drizzle-orm";
 import { users } from "@/db/identity/table";
 import { posts } from "@/db/posts/table";
-import { rankSearchResults, tokenizeSearchQuery } from "@/db/search";
 import { getDb } from "@/db/setup";
+import { rankSearchResults, tokenizeSearchQuery } from "@/lib/search";
 import { comments } from "./table";
 
 export interface CommentMatch {
@@ -15,21 +15,18 @@ export interface CommentMatch {
 	createdAt: Date;
 }
 
-interface SearchRow {
-	id: string;
-	postId: string;
-	body: string | null;
-	authorName: string | null;
-	createdAt: Date;
-}
-
 /**
- * Kandydaci: nieusunięte komentarze w nieusuniętych postach (wynik linkuje do posta —
- * usunięty dawałby 404), ILIKE po treści LUB nazwie autora.
- * Bez LIMIT — ILIKE już odfiltrował, szukamy po całym archiwum.
+ * Keyword search po komentarzach: kandydaci to nieusunięte komentarze nieusuniętych
+ * postów (wynik linkuje do posta — usunięty dawałby 404) pasujący ILIKE po treści
+ * LUB nazwie autora (bez LIMIT — szukamy po całym archiwum); ranking (remis → nowszy),
+ * same metadane. Bez intencji chronologicznej — to feature postów.
  */
-async function fetchSearchCandidates(tokens: string[]): Promise<SearchRow[]> {
-	return getDb()
+export async function searchComments(query: string, limit: number): Promise<CommentMatch[]> {
+	if (limit <= 0) return [];
+	const tokens = tokenizeSearchQuery(query);
+	if (tokens.length === 0) return [];
+
+	const rows = await getDb()
 		.select({
 			id: comments.id,
 			postId: comments.postId,
@@ -44,35 +41,18 @@ async function fetchSearchCandidates(tokens: string[]): Promise<SearchRow[]> {
 			and(
 				isNull(comments.deletedAt),
 				isNull(posts.deletedAt),
-				tokens.length === 0
-					? undefined
-					: or(
-							...tokens.map((token) =>
-								or(ilike(comments.body, `%${token}%`), ilike(users.name, `%${token}%`)),
-							),
-						),
+				or(
+					...tokens.map((token) =>
+						or(ilike(comments.body, `%${token}%`), ilike(users.name, `%${token}%`)),
+					),
+				),
 			),
 		)
 		.orderBy(desc(comments.createdAt));
-}
-
-/**
- * Keyword search po komentarzach: tokeny ze wspólnych helperów, trafienia
- * w treści albo autorze, ranking (remis → nowszy), wyłącznie metadane.
- * Bez intencji chronologicznej — to feature postów.
- */
-export async function searchComments(query: string, limit: number): Promise<CommentMatch[]> {
-	if (limit <= 0) return [];
-	const tokens = tokenizeSearchQuery(query);
-	if (tokens.length === 0) return [];
-
-	const rows = await fetchSearchCandidates(tokens);
 	const matches: CommentMatch[] = rows.map((row) => ({
-		id: row.id,
-		postId: row.postId,
-		body: row.body ?? "",
+		...row,
 		authorName: row.authorName ?? "",
-		createdAt: row.createdAt,
 	}));
+
 	return rankSearchResults(matches, tokens, limit, (comment) => [comment.body, comment.authorName]);
 }

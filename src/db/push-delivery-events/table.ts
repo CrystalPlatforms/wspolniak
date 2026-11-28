@@ -11,7 +11,7 @@ export const pushDeliveryEvents = pgTable(
 		outcome: text("outcome").notNull(),
 		// null gdy sendPush rzucił wyjątek; inaczej HTTP status odpowiedzi.
 		statusCode: integer("status_code"),
-		// 'post' | 'comment' — co wywołało ten fan-out.
+		// Co wywołało ten fan-out: 'post' | 'comment' | 'mention' (DeliveryTriggerKind w queries.ts).
 		triggerKind: text("trigger_kind").notNull(),
 		createdAt: timestamp("created_at").defaultNow().notNull(),
 	},

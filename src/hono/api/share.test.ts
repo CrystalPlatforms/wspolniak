@@ -14,6 +14,7 @@ vi.mock("@/db/instance/queries", () => ({
 
 vi.mock("@/db/identity/queries", () => ({
 	findActiveUserById: vi.fn(),
+	getActiveAdmin: vi.fn(),
 	listActiveMembers: vi.fn(),
 	regenerateMemberToken: vi.fn(),
 }));
@@ -21,6 +22,7 @@ vi.mock("@/db/identity/queries", () => ({
 import { Hono } from "hono";
 import {
 	findActiveUserById,
+	getActiveAdmin,
 	listActiveMembers,
 	regenerateMemberToken,
 	type User,
@@ -29,6 +31,7 @@ import { getShareCode } from "@/db/instance/queries";
 import shareEndpoint from "./share";
 
 const mockGetShareCode = vi.mocked(getShareCode);
+const mockGetActiveAdmin = vi.mocked(getActiveAdmin);
 const mockListActiveMembers = vi.mocked(listActiveMembers);
 const mockFindActiveUserById = vi.mocked(findActiveUserById);
 const mockRegenerateMemberToken = vi.mocked(regenerateMemberToken);
@@ -162,7 +165,7 @@ describe("POST /api/share/login", () => {
 
 	it("admin code 1219 logs in the admin (regenerates admin token)", async () => {
 		mockGetShareCode.mockResolvedValue("4827");
-		mockListActiveMembers.mockResolvedValue([adminUser, memberUser]);
+		mockGetActiveAdmin.mockResolvedValue(adminUser);
 		mockRegenerateMemberToken.mockResolvedValue({ plaintextToken: "admin-token" });
 
 		const res = await postJson("/api/share/login", { code: "1219", memberId: "" });
@@ -175,7 +178,7 @@ describe("POST /api/share/login", () => {
 
 	it("admin code returns 404 { error: 'Admin not found' } when no admin exists", async () => {
 		mockGetShareCode.mockResolvedValue("4827");
-		mockListActiveMembers.mockResolvedValue([memberUser]);
+		mockGetActiveAdmin.mockResolvedValue(null);
 
 		const res = await postJson("/api/share/login", { code: "1219", memberId: "" });
 

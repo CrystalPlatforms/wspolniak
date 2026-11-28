@@ -9,6 +9,6 @@
 		"drizzle-production.config.ts",
 		"public/sw.js"
 	],
-	"ignoreDependencies": ["cloudflare"],
+	"ignoreDependencies": ["cloudflare", "@semantic-release/npm"],
 	"ignore": ["src/components/ui/**"]
 }

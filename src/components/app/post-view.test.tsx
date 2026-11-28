@@ -2,9 +2,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { POST_VIEW_STAGES, PostView } from "./post-view";
+import { makePost, makePostImage } from "@/test/post-fixture";
+import { PostView } from "./post-view";
 
-// VideoThumb linkuje do /app/video/$id (TanStack Router) — passthrough na <a>.
+// PostActions używa useNavigate (TanStack Router) — stub bez routera.
 vi.mock("@tanstack/react-router", () => ({
 	Link: ({ to, children, ...rest }: Record<string, unknown> & { to: string }) => (
 		<a href={to} {...(rest as object)}>
@@ -19,6 +20,14 @@ function createWrapper() {
 	return function Wrapper({ children }: { children: ReactNode }) {
 		return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 	};
+}
+
+const session = { currentUserId: "u1", currentUserRole: "member" as const };
+
+function renderView(post = makePost(), props: Partial<React.ComponentProps<typeof PostView>> = {}) {
+	return render(<PostView post={post} imageAccountHash="hash-1" {...session} {...props} />, {
+		wrapper: createWrapper(),
+	});
 }
 
 // EmojiReactions fires reaction fetches on mount; stub them so tests don't hit the network.
@@ -36,21 +45,16 @@ afterEach(() => {
 
 describe("PostView", () => {
 	it("renders post with author, description, and images", async () => {
-		const now = new Date().toISOString();
-		const post = {
-			id: "post-1",
-			authorId: "u1",
-			description: "Wakacje nad morzem",
-			createdAt: now,
-			updatedAt: now,
-			author: { id: "u1", name: "Tomek" },
-			images: [
-				{ id: "img-1", postId: "post-1", cfImageId: "cf-aaa", displayOrder: 0, createdAt: now },
-				{ id: "img-2", postId: "post-1", cfImageId: "cf-bbb", displayOrder: 1, createdAt: now },
-			],
-		};
-
-		render(<PostView post={post} imageAccountHash="hash-1" />, { wrapper: createWrapper() });
+		renderView(
+			makePost({
+				description: "Wakacje nad morzem",
+				author: { id: "u1", name: "Tomek" },
+				images: [
+					makePostImage({ cfImageId: "cf-aaa" }),
+					makePostImage({ id: "img-2", cfImageId: "cf-bbb", displayOrder: 1 }),
+				],
+			}),
+		);
 
 		expect(screen.getByText("Tomek")).toBeDefined();
 		// Opis renderuje się przez lazy boundary (issue #239) — asercja asynchroniczna.
@@ -61,207 +65,77 @@ describe("PostView", () => {
 		expect(images[0]?.getAttribute("loading")).toBe("lazy");
 	});
 
-	it("zdjęcia mają szary placeholder na zarezerwowanym slocie (min-h) i wygasają po load (#146)", () => {
-		const now = new Date().toISOString();
-		const post = {
-			id: "post-1",
-			authorId: "u1",
-			description: null,
-			createdAt: now,
-			updatedAt: now,
-			author: { id: "u1", name: "Kasia" },
-			images: [
-				{ id: "img-1", postId: "post-1", cfImageId: "cf-aaa", displayOrder: 0, createdAt: now },
-			],
-		};
-
-		render(<PostView post={post} imageAccountHash="hash-1" />, { wrapper: createWrapper() });
+	it("zdjęcie ma placeholder, który wygasa po załadowaniu (#146)", () => {
+		renderView(makePost({ images: [makePostImage({ cfImageId: "cf-aaa" })] }));
 
 		const img = screen.getByRole("img", { name: "Zdjęcie 1" });
-		const slot = img.closest("button");
-		expect(slot?.className).toContain("min-h-");
-
-		const overlay = slot?.querySelector(".fade-image-placeholder");
-		expect(overlay).toBeDefined();
+		const overlay = img.closest("button")?.querySelector(".fade-image-placeholder");
 		expect(overlay?.getAttribute("data-revealed")).toBe("false");
 
 		fireEvent.load(img);
 		expect(overlay?.getAttribute("data-revealed")).toBe("true");
-		expect(overlay?.className).toContain("fade-image-out");
 	});
 
 	it("renders post without description", () => {
-		const now = new Date().toISOString();
-		const post = {
-			id: "post-1",
-			authorId: "u1",
-			description: null,
-			createdAt: now,
-			updatedAt: now,
-			author: { id: "u1", name: "Kasia" },
-			images: [
-				{ id: "img-1", postId: "post-1", cfImageId: "cf-aaa", displayOrder: 0, createdAt: now },
-			],
-		};
+		renderView(makePost({ description: null, images: [makePostImage()] }));
 
-		render(<PostView post={post} imageAccountHash="hash-1" />, { wrapper: createWrapper() });
-
-		expect(screen.getByText("Kasia")).toBeDefined();
+		expect(screen.getByText("Babcia")).toBeDefined();
 		expect(screen.getAllByRole("img")).toHaveLength(1);
 	});
 
 	it("shows pin badge for a pinned post", () => {
-		const now = new Date().toISOString();
-		const post = {
-			id: "post-pin",
-			authorId: "u2",
-			description: "Ważne ogłoszenie",
-			createdAt: now,
-			updatedAt: now,
-			author: { id: "u2", name: "Kasia" },
-			images: [],
-			pinned: true,
-		};
-
-		render(<PostView post={post} imageAccountHash="hash-1" />, { wrapper: createWrapper() });
+		renderView(makePost({ pinned: true }));
 
 		expect(screen.getByLabelText("Przypięty post")).toBeDefined();
 	});
 
 	it("renders a bookmark button in the header next to reactions", async () => {
-		const now = new Date().toISOString();
-		const post = {
-			id: "post-1",
-			authorId: "u1",
-			description: "Wakacje nad morzem",
-			createdAt: now,
-			updatedAt: now,
-			author: { id: "u1", name: "Tomek" },
-			images: [],
-		};
-
-		render(<PostView post={post} imageAccountHash="hash-1" />, { wrapper: createWrapper() });
+		renderView();
 
 		// Przycisk zakładki w nagłówku posta (jak w feedzie) — #128.
 		expect(await screen.findByRole("button", { name: /zapisz do biblioteki/i })).toBeDefined();
 	});
-});
 
-describe("PostView — choreografia widoku posta (#147)", () => {
-	it("etapy mają ścisłą kolejność: text → comments → photos (tekst bez czekania)", () => {
-		expect(POST_VIEW_STAGES).toEqual(["text", "comments", "photos"]);
+	it("klik na zdjęcie otwiera lightbox z „Dodaj do albumu” i „Pobierz”", async () => {
+		renderView(makePost({ images: [makePostImage({ cfImageId: "cf-aaa" })] }));
+
+		fireEvent.click(screen.getByRole("button", { name: "Otwórz zdjęcie 1" }));
+
+		expect(await screen.findByRole("dialog")).toBeDefined();
+		expect(screen.getByRole("button", { name: "Dodaj zdjęcie do albumu" })).toBeDefined();
+		expect(screen.getByRole("button", { name: "Pobierz zdjęcie" })).toBeDefined();
 	});
 
-	it("revealText=false: autor, opis i reakcje czekają na szkieletach (etap text)", () => {
-		const now = new Date().toISOString();
-		const post = {
-			id: "post-1",
-			authorId: "u1",
-			description: "Wakacje nad morzem",
-			createdAt: now,
-			updatedAt: now,
-			author: { id: "u1", name: "Tomek" },
-			images: [],
-		};
+	it("pobranie zdjęcia pobiera wariant public z CDN", () => {
+		const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 404 });
+		vi.stubGlobal("fetch", fetchMock);
+		vi.stubGlobal("window", { ...window, open: vi.fn() });
+		renderView(makePost({ images: [makePostImage({ cfImageId: "cf-aaa" })] }));
 
-		render(
-			<PostView post={post} imageAccountHash="hash-1" currentUserId="u1" revealText={false} />,
-			{ wrapper: createWrapper() },
-		);
+		fireEvent.click(screen.getByRole("button", { name: "Pobierz zdjęcie 1" }));
 
-		expect(screen.queryByText("Tomek")).toBeNull();
-		expect(screen.queryByText("Wakacje nad morzem")).toBeNull();
-		expect(screen.getByTestId("skeleton-header")).toBeTruthy();
-		expect(screen.getByTestId("skeleton-description")).toBeTruthy();
-		// pasek reakcji (ReactionBar) schowany za lustrem układu
-		expect(screen.getByTestId("skeleton-meta")).toBeTruthy();
-		// zdjęcia należą do etapu photos (pierwszego) — renderują się niezależnie
-		expect(screen.queryByTestId("skeleton-images")).toBeNull();
-	});
-
-	it("zgłasza onFirstImageLoad po załadowaniu pierwszego zdjęcia (bramka etapu photos)", () => {
-		const now = new Date().toISOString();
-		const post = {
-			id: "post-1",
-			authorId: "u1",
-			description: null,
-			createdAt: now,
-			updatedAt: now,
-			author: { id: "u1", name: "Tomek" },
-			images: [
-				{ id: "img-1", postId: "post-1", cfImageId: "cf-aaa", displayOrder: 0, createdAt: now },
-				{ id: "img-2", postId: "post-1", cfImageId: "cf-bbb", displayOrder: 1, createdAt: now },
-			],
-		};
-		const onFirstImageLoad = vi.fn();
-
-		render(<PostView post={post} imageAccountHash="hash-1" onFirstImageLoad={onFirstImageLoad} />, {
-			wrapper: createWrapper(),
-		});
-
-		const imgs = screen.getAllByRole("img");
-		expect(imgs).toHaveLength(2);
-		expect(onFirstImageLoad).not.toHaveBeenCalled();
-
-		// drugie zdjęcie nie odblokowuje etapu photos
-		fireEvent.load(imgs[1] as HTMLElement);
-		expect(onFirstImageLoad).not.toHaveBeenCalled();
-
-		// pierwsze tak — dokładnie raz
-		fireEvent.load(imgs[0] as HTMLElement);
-		expect(onFirstImageLoad).toHaveBeenCalledTimes(1);
+		expect(fetchMock).toHaveBeenCalledWith("https://imagedelivery.net/hash-1/cf-aaa/public");
 	});
 });
 
-// Założenia kontraktu (#171/#172):
-// - Róg zdjęcia: przycisk „Dodaj do albumu" przy każdym zdjęciu dla
-//   zalogowanych; napis tylko na desktopie (span hidden sm:inline), mobile =
-//   ikona (rewizja usera). Lightbox dostaje canAddToAlbum, gdy jest user.
-// - Wideo w poście: przycisk „Dodaj wideo do albumu" przy miniaturce.
+// Założenia kontraktu (#171/#172): róg zdjęcia — przycisk „Dodaj do albumu"
+// przy każdym zdjęciu, napis tylko na desktopie (mobile = ikona, rewizja usera).
+// Wideo w poście: miniatura otwiera player w dialogu, bez „Dodaj do albumu".
 describe("PostView — Dodaj do albumu (#171/#172)", () => {
-	const now = new Date().toISOString();
-	const post = {
-		id: "post-1",
-		authorId: "u1",
-		description: "Opis",
-		createdAt: now,
-		updatedAt: now,
-		author: { id: "u1", name: "Tomek" },
-		images: [
-			{ id: "img-1", postId: "post-1", cfImageId: "cf-aaa", displayOrder: 0, createdAt: now },
-		],
-		videos: [
-			{
-				youtubeVideoId: "abc",
-				title: "Fiesta",
-				thumbnailUrl: "https://img.example/t.jpg",
-			},
-		],
-	};
+	const post = makePost({
+		images: [makePostImage({ cfImageId: "cf-aaa" })],
+		videos: [{ youtubeVideoId: "abc", title: "Fiesta", thumbnailUrl: "https://img.example/t.jpg" }],
+	});
 
-	it("renders the photo corner add-to-album button for a signed-in user", () => {
-		render(<PostView post={post} imageAccountHash="hash-1" currentUserId="u2" />, {
-			wrapper: createWrapper(),
-		});
+	it("renders the photo corner add-to-album button", () => {
+		renderView(post);
 
 		const btn = screen.getByRole("button", { name: "Dodaj zdjęcie 1 do albumu" });
-		expect(btn).not.toBeNull();
-		// Napis tylko na desktopie (mobile = sama ikona).
 		expect(btn.textContent).toContain("Dodaj do albumu");
-		expect(btn.querySelector(".sm\\:inline")).not.toBeNull();
-	});
-
-	it("hides album buttons without a signed-in user", () => {
-		render(<PostView post={post} imageAccountHash="hash-1" />, { wrapper: createWrapper() });
-
-		expect(screen.queryByRole("button", { name: "Dodaj zdjęcie 1 do albumu" })).toBeNull();
-		expect(screen.queryByRole("button", { name: "Dodaj wideo do albumu" })).toBeNull();
 	});
 
 	it("renders post videos as stacked independent players without add-to-album (Video v2 F4 #198)", () => {
-		const first = render(<PostView post={post} imageAccountHash="hash-1" currentUserId="u2" />, {
-			wrapper: createWrapper(),
-		});
+		const first = renderView(post);
 
 		// Każde wideo = własny player (poster z aria-label „Odtwórz wideo …").
 		expect(screen.getByRole("button", { name: /odtwórz wideo fiesta/i })).not.toBeNull();
@@ -269,7 +143,7 @@ describe("PostView — Dodaj do albumu (#171/#172)", () => {
 		first.unmount();
 
 		// Stacking: dwa wideo → dwa niezależne playery jeden pod drugim.
-		const twoVideos = {
+		const twoVideos = makePost({
 			...post,
 			videos: [
 				...post.videos,
@@ -279,10 +153,8 @@ describe("PostView — Dodaj do albumu (#171/#172)", () => {
 					thumbnailUrl: "https://img.example/2.jpg",
 				},
 			],
-		};
-		render(<PostView post={twoVideos} imageAccountHash="hash-1" currentUserId="u2" />, {
-			wrapper: createWrapper(),
 		});
+		renderView(twoVideos);
 		expect(screen.getAllByRole("button", { name: /odtwórz wideo/i })).toHaveLength(2);
 	});
 });

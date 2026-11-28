@@ -7,7 +7,12 @@
 // - opcje: 2-6, dodawanie/usuwanie, limity znaków (pytanie 200, opcja 100).
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ComposerPollDialog, type PollDraft, pollDraftError } from "./composer-poll-section";
+import {
+	ComposerPollDialog,
+	type PollDraft,
+	pollDraftError,
+	resolvePollDraft,
+} from "./composer-poll-section";
 
 afterEach(() => {
 	cleanup();
@@ -98,6 +103,26 @@ describe("pollDraftError", () => {
 
 	it("komunikat wskazuje numer pustej opcji", () => {
 		expect(pollDraftError({ question: "Pytanie", options: ["A", ""] })).toMatch(/opcja 2/i);
+	});
+});
+
+describe("resolvePollDraft", () => {
+	it("bez szkicu brak ankiety i brak błędu", () => {
+		expect(resolvePollDraft(null)).toEqual({ poll: null, error: null });
+	});
+
+	it("poprawny szkic → payload obcięty przez schemat (jedno parsowanie zamiast dwóch)", () => {
+		expect(resolvePollDraft({ question: "  Kto jedzie? ", options: [" Ja", "Nie ja "] })).toEqual({
+			poll: { question: "Kto jedzie?", options: ["Ja", "Nie ja"] },
+			error: null,
+		});
+	});
+
+	it("niepoprawny szkic → komunikat zamiast ankiety", () => {
+		expect(resolvePollDraft({ question: "", options: ["A", "B"] })).toEqual({
+			poll: null,
+			error: "Pytanie nie może być puste",
+		});
 	});
 });
 

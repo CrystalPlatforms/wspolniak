@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { listMembersForMentions } from "@/db/identity/queries";
-import { getLeaderboard } from "@/db/stats";
-import { LEADERBOARD_CATEGORIES } from "@/db/stats/categories";
+import { listMembersForMentions } from "@/db/identity";
+import { getLeaderboard, LEADERBOARD_CATEGORIES } from "@/db/stats";
 import { createAuthedApi } from "@/hono/factory";
 
 const appEndpoint = createAuthedApi();

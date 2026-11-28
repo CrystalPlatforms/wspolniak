@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { InferSelectModel } from "drizzle-orm";
-import { and, asc, count, desc, eq, gte, inArray, isNull, lt, not, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull, not, sql } from "drizzle-orm";
 import { users } from "@/db/identity/table";
+import { firstRow, requireRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
 import type { PostLocationPayload, PostPollPayload, PostVideoEntry } from "./schema";
 import { postImages, posts } from "./table";
 
 export type Post = InferSelectModel<typeof posts>;
-export type PostImage = InferSelectModel<typeof postImages>;
+type PostImage = InferSelectModel<typeof postImages>;
 
 interface CreatePostInput {
 	authorId: string;
@@ -36,8 +37,7 @@ export async function createPost(input: CreatePostInput) {
 		.insert(posts)
 		.values({ id: postId, authorId, description, videos, poll, location })
 		.returning();
-	const post = postRows[0];
-	if (!post) throw new Error("createPost: insert returned no rows");
+	const post = requireRow(postRows, "createPost");
 
 	const images =
 		cfImageIds.length > 0
@@ -79,6 +79,16 @@ type PostJoinRow = {
 	image: PostImage | null;
 };
 
+/** Post + autor + zdjęcia (jeden wiersz na zdjęcie) — wspólny kształt odczytu pełnych postów. */
+function postRowsQuery() {
+	return getDb()
+		.select({ post: posts, author: { id: users.id, name: users.name }, image: postImages })
+		.from(posts)
+		.leftJoin(users, eq(posts.authorId, users.id))
+		.leftJoin(postImages, eq(posts.id, postImages.postId));
+}
+
+/** Wiersze joinu (posortowane po display_order zdjęć) → posty w kolejności wystąpienia, zdjęcia w wierszu posta. */
 function aggregatePostRows(rows: PostJoinRow[]): PostWithAuthorAndImages[] {
 	const postsMap = new Map<string, PostWithAuthorAndImages>();
 
@@ -126,16 +136,13 @@ export async function listPaginatedPosts(
 		conditions.push(not(inArray(posts.id, excludeIds)));
 	}
 	if (cursor) {
-		const cursorDate = new Date(cursor.createdAt);
+		// Porównanie porządkowe pary kolumn (Postgres): starszy post, albo ten sam czas i mniejsze id.
 		conditions.push(
-			or(
-				lt(posts.createdAt, cursorDate),
-				and(eq(posts.createdAt, cursorDate), lt(posts.id, cursor.id)),
-			)!,
+			sql`(${posts.createdAt}, ${posts.id}) < (${new Date(cursor.createdAt)}, ${cursor.id})`,
 		);
 	}
 
-	// Step 1: Get post IDs with limit (no image join — limit applies to posts, not rows)
+	// Krok 1: same id z limitem — limit dotyczy postów, nie wierszy po joinie ze zdjęciami.
 	const postIdRows = await getDb()
 		.select({ id: posts.id })
 		.from(posts)
@@ -150,16 +157,8 @@ export async function listPaginatedPosts(
 		return { posts: [], nextCursor: null };
 	}
 
-	// Step 2: Fetch full data with images for those post IDs
-	const rows = await getDb()
-		.select({
-			post: posts,
-			author: { id: users.id, name: users.name },
-			image: postImages,
-		})
-		.from(posts)
-		.leftJoin(users, eq(posts.authorId, users.id))
-		.leftJoin(postImages, eq(posts.id, postImages.postId))
+	// Krok 2: pełne dane dla wybranych id — filtr usuniętych postów już zadziałał w kroku 1.
+	const rows = await postRowsQuery()
 		.where(inArray(posts.id, targetIds))
 		.orderBy(desc(posts.createdAt), desc(posts.id), asc(postImages.displayOrder));
 
@@ -172,40 +171,14 @@ export async function listPaginatedPosts(
 }
 
 export async function getPostById(id: string): Promise<PostWithAuthorAndImages | null> {
-	const rows = await getDb()
-		.select({
-			post: posts,
-			author: { id: users.id, name: users.name },
-			image: postImages,
-		})
-		.from(posts)
-		.leftJoin(users, eq(posts.authorId, users.id))
-		.leftJoin(postImages, eq(posts.id, postImages.postId))
+	const rows = await postRowsQuery()
 		.where(and(eq(posts.id, id), isNull(posts.deletedAt)))
 		.orderBy(asc(postImages.displayOrder));
 
-	const first = rows[0];
-	if (!first) return null;
-	const images: PostImage[] = [];
-	for (const row of rows) {
-		if (row.image) images.push(row.image);
-	}
-
-	return {
-		id: first.post.id,
-		authorId: first.post.authorId,
-		description: first.post.description,
-		videos: first.post.videos,
-		poll: first.post.poll,
-		location: first.post.location,
-		createdAt: first.post.createdAt,
-		updatedAt: first.post.updatedAt,
-		author: { id: first.author?.id ?? "", name: first.author?.name ?? "" },
-		images,
-	};
+	return firstRow(aggregatePostRows(rows));
 }
 
-export interface UpdatePostInput {
+interface UpdatePostInput {
 	description?: string | null;
 	/** Obecne tylko gdy klient przysłał pole `videos` (PATCH nie nadpisuje inaczej). */
 	videos?: PostVideoEntry[];
@@ -234,7 +207,7 @@ export async function updatePost(id: string, input: UpdatePostInput): Promise<Po
 		.where(and(eq(posts.id, id), isNull(posts.deletedAt)))
 		.returning();
 
-	return rows[0] ?? null;
+	return firstRow(rows);
 }
 
 export async function addPostImages(
@@ -244,8 +217,7 @@ export async function addPostImages(
 ): Promise<PostImage[]> {
 	if (cfImageIds.length === 0) return [];
 
-	const db = getDb();
-	return db
+	return getDb()
 		.insert(postImages)
 		.values(
 			cfImageIds.map((cfImageId, index) => ({
@@ -264,7 +236,7 @@ export async function deletePostImage(postId: string, imageId: string): Promise<
 		.where(and(eq(postImages.id, imageId), eq(postImages.postId, postId)))
 		.returning();
 
-	return rows[0] ?? null;
+	return firstRow(rows);
 }
 
 export async function reorderPostImages(postId: string, imageIds: string[]): Promise<PostImage[]> {
@@ -272,15 +244,13 @@ export async function reorderPostImages(postId: string, imageIds: string[]): Pro
 
 	const db = getDb();
 	const results: PostImage[] = [];
-	for (let i = 0; i < imageIds.length; i++) {
-		const imageId = imageIds[i];
-		if (!imageId) continue;
+	for (const [displayOrder, imageId] of imageIds.entries()) {
 		const rows = await db
 			.update(postImages)
-			.set({ displayOrder: i })
+			.set({ displayOrder })
 			.where(and(eq(postImages.id, imageId), eq(postImages.postId, postId)))
 			.returning();
-		const row = rows[0];
+		const row = firstRow(rows);
 		if (row) results.push(row);
 	}
 	return results;
@@ -293,7 +263,7 @@ export async function softDeletePost(id: string): Promise<Post | null> {
 		.where(and(eq(posts.id, id), isNull(posts.deletedAt)))
 		.returning();
 
-	return rows[0] ?? null;
+	return firstRow(rows);
 }
 
 export async function countUserPostsToday(userId: string): Promise<number> {
@@ -305,20 +275,12 @@ export async function countUserPostsToday(userId: string): Promise<number> {
 		.from(posts)
 		.where(and(eq(posts.authorId, userId), gte(posts.createdAt, startOfDay)));
 
-	return rows[0]?.count ?? 0;
+	return firstRow(rows)?.count ?? 0;
 }
 
 export async function listPostsByIds(ids: string[]): Promise<PostWithAuthorAndImages[]> {
 	if (ids.length === 0) return [];
-	const rows = await getDb()
-		.select({
-			post: posts,
-			author: { id: users.id, name: users.name },
-			image: postImages,
-		})
-		.from(posts)
-		.leftJoin(users, eq(posts.authorId, users.id))
-		.leftJoin(postImages, eq(posts.id, postImages.postId))
+	const rows = await postRowsQuery()
 		.where(and(inArray(posts.id, ids), isNull(posts.deletedAt)))
 		.orderBy(asc(postImages.displayOrder));
 

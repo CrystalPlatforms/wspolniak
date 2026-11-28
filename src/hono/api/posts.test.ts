@@ -60,7 +60,6 @@ vi.mock("@/db/posts/polls", () => ({
 vi.mock("@/db/post-files/queries", () => ({
 	attachPostFiles: vi.fn(),
 	getPostFile: vi.fn(),
-	listPostFiles: vi.fn(),
 	listPostFilesByKeys: vi.fn(),
 	listPostFilesByPostIds: vi.fn(),
 	deletePostFilesByPost: vi.fn(),
@@ -1661,5 +1660,164 @@ describe("everything-post (#244)", () => {
 		);
 		expect(mockSyncPostFiles).toHaveBeenCalledWith(postEnv.POST_FILES, "post-e1", []);
 		expect(mockUpdatePost.mock.calls[0]?.[1]).not.toHaveProperty("poll");
+	});
+});
+
+// Edycja posta zapisuje się JEDNYM PATCH-em z całą treścią (dawniej 3–4 żądania,
+// a każde pośrednie zerowało opis przez `.nullish().transform` w schemacie).
+describe("PATCH /api/app/posts/:id — częściowa aktualizacja (jeden PATCH na zapis)", () => {
+	const now = new Date();
+	const IMG_1 = {
+		id: "img-1",
+		postId: "post-1",
+		cfImageId: "cf-aaa",
+		displayOrder: 0,
+		createdAt: now,
+	};
+	const VIDEO_1 = { youtubeVideoId: "yt-1", title: "Pierwsze", thumbnailUrl: "https://t/1" };
+	const VIDEO_2 = { youtubeVideoId: "yt-2", title: "Drugie", thumbnailUrl: "https://t/2" };
+	const jsonHeaders = { "Content-Type": "application/json" };
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
+		mockUpdatePost.mockResolvedValue(samplePost);
+	});
+
+	type EditablePost = NonNullable<Awaited<ReturnType<typeof getPostById>>>;
+
+	async function patch(body: unknown, post: EditablePost = samplePost, requestEnv = env) {
+		mockGetPost.mockResolvedValue(post);
+		const api = createApi();
+		return api.request(
+			"/api/app/posts/post-1",
+			authedRequest("/api/app/posts/post-1", {
+				method: "PATCH",
+				headers: jsonHeaders,
+				body: JSON.stringify(body),
+			}),
+			requestEnv,
+		);
+	}
+
+	it("brak pola description = opis bez zmian (PATCH samych zdjęć nie zeruje tekstu)", async () => {
+		const res = await patch({ imageOrder: ["img-1"] }, { ...samplePost, images: [IMG_1] });
+
+		expect(res.status).toBe(200);
+		expect(mockUpdatePost).toHaveBeenCalledWith("post-1", {
+			description: undefined,
+			videos: undefined,
+			location: undefined,
+		});
+	});
+
+	it("description: null czyści opis", async () => {
+		const res = await patch({ description: null });
+
+		expect(res.status).toBe(200);
+		expect(mockUpdatePost).toHaveBeenCalledWith(
+			"post-1",
+			expect.objectContaining({ description: null }),
+		);
+	});
+
+	it("imageOrder odwołuje się do zdjęć dopisanych w tym samym żądaniu po cfImageId: najpierw append, potem przestawienie", async () => {
+		mockAddPostImages.mockResolvedValue([
+			{ id: "img-2", postId: "post-1", cfImageId: "cf-bbb", displayOrder: 1, createdAt: now },
+		]);
+
+		const res = await patch(
+			{ cfImageIds: ["cf-bbb"], imageOrder: ["cf-bbb", "img-1"] },
+			{ ...samplePost, images: [IMG_1] },
+		);
+
+		expect(res.status).toBe(200);
+		expect(mockAddPostImages).toHaveBeenCalledWith("post-1", ["cf-bbb"], 1);
+		expect(mockAddPostImages.mock.invocationCallOrder[0]).toBeLessThan(
+			mockReorderPostImages.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
+		);
+		expect(mockReorderPostImages).toHaveBeenCalledWith("post-1", ["img-2", "img-1"]);
+	});
+
+	it("imageOrder z id spośród istniejących i dopisanych → 400, nic nie dopisane ani zapisane", async () => {
+		const res = await patch(
+			{ cfImageIds: ["cf-bbb"], imageOrder: ["img-hacked"] },
+			{ ...samplePost, images: [IMG_1] },
+		);
+
+		expect(res.status).toBe(400);
+		expect(mockAddPostImages).not.toHaveBeenCalled();
+		expect(mockUpdatePost).not.toHaveBeenCalled();
+	});
+
+	it("cfImageIds: null i imageOrder: null = nic do dopisania ani przestawienia", async () => {
+		const res = await patch(
+			{ description: "x", cfImageIds: null, imageOrder: null },
+			{ ...samplePost, images: [IMG_1] },
+		);
+
+		expect(res.status).toBe(200);
+		expect(mockAddPostImages).not.toHaveBeenCalled();
+		expect(mockReorderPostImages).not.toHaveBeenCalled();
+	});
+
+	it("wideo usunięte z listy → serwer planuje usunięcie z YouTube w tle (jak przy usuwaniu posta)", async () => {
+		const res = await patch(
+			{ description: "x", videos: [VIDEO_1] },
+			{ ...samplePost, videos: [VIDEO_1, VIDEO_2] },
+		);
+
+		expect(res.status).toBe(200);
+		expect(mockUpdatePost).toHaveBeenCalledWith(
+			"post-1",
+			expect.objectContaining({ videos: [VIDEO_1] }),
+		);
+		expect(mockDeleteYoutubeVideo).toHaveBeenCalledExactlyOnceWith(executionCtx, env, "yt-2");
+	});
+
+	it("videos: [] usuwa wszystkie wideo → po jednym delete na wideo", async () => {
+		const res = await patch({ videos: [] }, { ...samplePost, videos: [VIDEO_1, VIDEO_2] });
+
+		expect(res.status).toBe(200);
+		expect(mockUpdatePost).toHaveBeenCalledWith("post-1", expect.objectContaining({ videos: [] }));
+		expect(mockDeleteYoutubeVideo).toHaveBeenCalledTimes(2);
+	});
+
+	it("videos: null = pusta lista (kolumna NOT NULL)", async () => {
+		const res = await patch({ videos: null }, { ...samplePost, videos: [VIDEO_1] });
+
+		expect(res.status).toBe(200);
+		expect(mockUpdatePost).toHaveBeenCalledWith("post-1", expect.objectContaining({ videos: [] }));
+		expect(mockDeleteYoutubeVideo).toHaveBeenCalledExactlyOnceWith(executionCtx, env, "yt-1");
+	});
+
+	it("brak pola videos = wideo bez zmian i zero wywołań YouTube", async () => {
+		const res = await patch({ description: "x" }, { ...samplePost, videos: [VIDEO_1] });
+
+		expect(res.status).toBe(200);
+		expect(mockUpdatePost).toHaveBeenCalledWith(
+			"post-1",
+			expect.objectContaining({ videos: undefined }),
+		);
+		expect(mockDeleteYoutubeVideo).not.toHaveBeenCalled();
+	});
+
+	it("ta sama lista wideo → zero usunięć na YouTube", async () => {
+		const res = await patch(
+			{ videos: [VIDEO_1, VIDEO_2] },
+			{ ...samplePost, videos: [VIDEO_1, VIDEO_2] },
+		);
+
+		expect(res.status).toBe(200);
+		expect(mockDeleteYoutubeVideo).not.toHaveBeenCalled();
+	});
+
+	it("files: null czyści załączniki (sync z pustą listą)", async () => {
+		const postEnv = { ...env, POST_FILES: r2Stub() };
+
+		const res = await patch({ files: null }, samplePost, postEnv);
+
+		expect(res.status).toBe(200);
+		expect(mockSyncPostFiles).toHaveBeenCalledWith(postEnv.POST_FILES, "post-1", []);
 	});
 });

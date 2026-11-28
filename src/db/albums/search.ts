@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { desc, eq, ilike, or } from "drizzle-orm";
 import { users } from "@/db/identity/table";
-import { rankSearchResults, tokenizeSearchQuery } from "@/db/search";
 import { getDb } from "@/db/setup";
+import { rankSearchResults, tokenizeSearchQuery } from "@/lib/search";
 import { albums } from "./table";
 
 export interface AlbumMatch {
@@ -12,19 +12,16 @@ export interface AlbumMatch {
 	createdAt: Date;
 }
 
-interface SearchRow {
-	id: string;
-	title: string;
-	creatorName: string | null;
-	createdAt: Date;
-}
-
 /**
- * Kandydaci: ILIKE po tytule LUB nazwie twórcy. Bez LIMIT — ILIKE już
- * odfiltrował, szukamy po całym archiwum.
+ * Keyword search po albumach: kandydaci to ILIKE po tytule LUB nazwie twórcy
+ * (bez LIMIT — szukamy po całym archiwum), ranking (remis → nowszy), same metadane.
  */
-async function fetchSearchCandidates(tokens: string[]): Promise<SearchRow[]> {
-	return getDb()
+export async function searchAlbums(query: string, limit: number): Promise<AlbumMatch[]> {
+	if (limit <= 0) return [];
+	const tokens = tokenizeSearchQuery(query);
+	if (tokens.length === 0) return [];
+
+	const rows = await getDb()
 		.select({
 			id: albums.id,
 			title: albums.title,
@@ -34,32 +31,17 @@ async function fetchSearchCandidates(tokens: string[]): Promise<SearchRow[]> {
 		.from(albums)
 		.leftJoin(users, eq(albums.creatorId, users.id))
 		.where(
-			tokens.length === 0
-				? undefined
-				: or(
-						...tokens.map((token) =>
-							or(ilike(albums.title, `%${token}%`), ilike(users.name, `%${token}%`)),
-						),
-					),
+			or(
+				...tokens.map((token) =>
+					or(ilike(albums.title, `%${token}%`), ilike(users.name, `%${token}%`)),
+				),
+			),
 		)
 		.orderBy(desc(albums.createdAt));
-}
-
-/**
- * Keyword search po albumach: tokeny ze wspólnych helperów, trafienia
- * w tytule albo twórcy, ranking (remis → nowszy), wyłącznie metadane.
- */
-export async function searchAlbums(query: string, limit: number): Promise<AlbumMatch[]> {
-	if (limit <= 0) return [];
-	const tokens = tokenizeSearchQuery(query);
-	if (tokens.length === 0) return [];
-
-	const rows = await fetchSearchCandidates(tokens);
 	const matches: AlbumMatch[] = rows.map((row) => ({
-		id: row.id,
-		title: row.title,
+		...row,
 		creatorName: row.creatorName ?? "",
-		createdAt: row.createdAt,
 	}));
+
 	return rankSearchResults(matches, tokens, limit, (album) => [album.title, album.creatorName]);
 }

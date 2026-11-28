@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { eq } from "drizzle-orm";
+// @vitest-environment node
+import { seedRow, setupTestDb, testDb } from "@/test/db";
 import {
 	clearYoutubeConnection,
 	completeSetup,
@@ -15,84 +16,78 @@ import {
 } from "./queries";
 import { instanceConfig } from "./table";
 
-vi.mock("@/db/setup", () => ({
-	getDb: vi.fn(),
-}));
+setupTestDb();
 
-import { getDb } from "@/db/setup";
+vi.mock("@/db/setup", async () => {
+	const { testDb } = await import("@/test/db");
+	return { getDb: () => testDb() };
+});
 
-const mockGetDb = vi.mocked(getDb);
+beforeEach(() => {
+	invalidateMaintenanceCache();
+});
 
-describe("isSetupCompleted", () => {
-	it("returns false when no instance_config rows exist", async () => {
-		const mockSelect = vi.fn().mockReturnValue({
-			from: vi.fn().mockReturnValue({
-				where: vi.fn().mockResolvedValue([]),
-			}),
-		});
-		mockGetDb.mockReturnValue({ select: mockSelect } as never);
+async function storedConfig() {
+	const rows = await testDb().select().from(instanceConfig);
+	expect(rows).toHaveLength(1);
+	return rows[0] ?? expect.unreachable();
+}
 
-		const result = await isSetupCompleted();
-		expect(result).toBe(false);
+describe("setup", () => {
+	it("reports setup as not completed while the instance has no config row", async () => {
+		expect(await isSetupCompleted()).toBe(false);
 	});
 
-	it("returns true when a completed config row exists", async () => {
-		const mockSelect = vi.fn().mockReturnValue({
-			from: vi.fn().mockReturnValue({
-				where: vi.fn().mockResolvedValue([{ setupCompleted: true }]),
-			}),
-		});
-		mockGetDb.mockReturnValue({ select: mockSelect } as never);
+	it("completes the setup with the family name and flags the instance as set up", async () => {
+		const before = Date.now();
 
-		const result = await isSetupCompleted();
-		expect(result).toBe(true);
+		const row = await completeSetup("Kowalscy");
+
+		expect(row).toMatchObject({
+			familyName: "Kowalscy",
+			setupCompleted: true,
+			shareCode: null,
+			maintenanceMode: false,
+		});
+		expect(row.createdAt.getTime()).toBeGreaterThanOrEqual(before);
+		expect(await isSetupCompleted()).toBe(true);
+		expect(await storedConfig()).toEqual(row);
+	});
+
+	it("does not count an unfinished config row as a completed setup", async () => {
+		await seedRow(instanceConfig, { id: "inst-1", familyName: "Kowalscy", setupCompleted: false });
+
+		expect(await isSetupCompleted()).toBe(false);
 	});
 });
 
-describe("completeSetup", () => {
-	it("inserts a row with familyName and setupCompleted=true", async () => {
-		const mockReturning = vi.fn().mockResolvedValue([
-			{
-				id: "some-id",
-				familyName: "Kowalscy",
-				setupCompleted: true,
-			},
-		]);
-		const mockInsert = vi.fn().mockReturnValue({
-			values: vi.fn().mockReturnValue({ returning: mockReturning }),
-		});
-		mockGetDb.mockReturnValue({ insert: mockInsert } as never);
+describe("share code", () => {
+	it("returns null while no code is set", async () => {
+		await completeSetup("Kowalscy");
 
-		const result = await completeSetup("Kowalscy");
+		expect(await getShareCode()).toBeNull();
+	});
 
-		expect(mockInsert).toHaveBeenCalledWith(instanceConfig);
-		expect(result.familyName).toBe("Kowalscy");
-		expect(result.setupCompleted).toBe(true);
+	it("stores the code and reads it back", async () => {
+		await completeSetup("Kowalscy");
+
+		await setShareCode("4827");
+
+		expect(await getShareCode()).toBe("4827");
+		await setShareCode("4828");
+		expect(await getShareCode()).toBe("4828");
+	});
+
+	it("throws when the instance has no config row", async () => {
+		await expect(setShareCode("4827")).rejects.toThrow(/instance_config/);
 	});
 });
 
 describe("maintenance config", () => {
-	beforeEach(() => invalidateMaintenanceCache());
+	it("returns the defaults while the maintenance fields are empty", async () => {
+		await completeSetup("Kowalscy");
 
-	function mockSelectRow(row: Record<string, unknown>) {
-		const limit = vi.fn().mockResolvedValue([row]);
-		const from = vi.fn().mockReturnValue({ limit });
-		const select = vi.fn().mockReturnValue({ from });
-		mockGetDb.mockReturnValue({ select } as never);
-		return { select, from, limit };
-	}
-
-	it("returns defaults when maintenance fields are null", async () => {
-		mockSelectRow({
-			maintenanceMode: false,
-			maintenanceMessage: null,
-			maintenanceSubtitle: null,
-			maintenanceIcon: null,
-		});
-
-		const config = await getMaintenanceConfig();
-
-		expect(config).toEqual({
+		expect(await getMaintenanceConfig()).toEqual({
 			enabled: false,
 			message: "Wspólniak jest w trakcie naprawy",
 			subtitle: "Wróć za chwilę",
@@ -100,66 +95,41 @@ describe("maintenance config", () => {
 		});
 	});
 
-	it("returns stored values when fields are set", async () => {
-		mockSelectRow({
-			maintenanceMode: true,
-			maintenanceMessage: "Chwila przerwy",
-			maintenanceSubtitle: "Wracamy niedługo",
-			maintenanceIcon: "wrench",
-		});
-
-		const config = await getMaintenanceConfig();
-
-		expect(config).toEqual({
-			enabled: true,
-			message: "Chwila przerwy",
-			subtitle: "Wracamy niedługo",
-			icon: "wrench",
+	it("returns the defaults when the instance has no config row yet", async () => {
+		expect(await getMaintenanceConfig()).toEqual({
+			enabled: false,
+			message: "Wspólniak jest w trakcie naprawy",
+			subtitle: "Wróć za chwilę",
+			icon: "alert-triangle",
 		});
 	});
 
-	it("serves cached config on second call without hitting DB again", async () => {
-		const { select } = mockSelectRow({ maintenanceMode: false });
+	it("serves the cached config on a second call and re-reads after invalidation", async () => {
+		await completeSetup("Kowalscy");
+		expect((await getMaintenanceConfig()).enabled).toBe(false);
 
-		await getMaintenanceConfig();
-		await getMaintenanceConfig();
+		await testDb().update(instanceConfig).set({ maintenanceMode: true });
+		expect((await getMaintenanceConfig()).enabled).toBe(false);
 
-		expect(select).toHaveBeenCalledTimes(1);
-	});
-
-	it("re-reads DB after cache is invalidated", async () => {
-		const { select } = mockSelectRow({ maintenanceMode: false });
-
-		await getMaintenanceConfig();
 		invalidateMaintenanceCache();
-		await getMaintenanceConfig();
-
-		expect(select).toHaveBeenCalledTimes(2);
+		expect((await getMaintenanceConfig()).enabled).toBe(true);
 	});
 });
 
 describe("updateMaintenance", () => {
-	beforeEach(() => invalidateMaintenanceCache());
-
-	function mockUpdateById(rowId: string) {
-		const limit = vi.fn().mockResolvedValue([{ id: rowId }]);
-		const from = vi.fn().mockReturnValue({ limit });
-		const select = vi.fn().mockReturnValue({ from });
-
-		const where = vi.fn().mockResolvedValue([]);
-		const set = vi.fn().mockReturnValue({ where });
-		const update = vi.fn().mockReturnValue({ set });
-
-		mockGetDb.mockReturnValue({ select, update } as never);
-		return { select, update, set };
-	}
-
-	it("persists provided fields on the instance_config row", async () => {
-		const { set } = mockUpdateById("inst-1");
+	it("persists every provided field and the next read sees it without invalidation by hand", async () => {
+		await completeSetup("Kowalscy");
+		await getMaintenanceConfig();
 
 		await updateMaintenance({ enabled: true, message: "X", subtitle: "Y", icon: "wrench" });
 
-		expect(set).toHaveBeenCalledWith({
+		expect(await getMaintenanceConfig()).toEqual({
+			enabled: true,
+			message: "X",
+			subtitle: "Y",
+			icon: "wrench",
+		});
+		expect(await storedConfig()).toMatchObject({
 			maintenanceMode: true,
 			maintenanceMessage: "X",
 			maintenanceSubtitle: "Y",
@@ -167,247 +137,102 @@ describe("updateMaintenance", () => {
 		});
 	});
 
-	it("persists only provided fields and ignores undefined", async () => {
-		const { set } = mockUpdateById("inst-1");
+	it("changes only the provided fields and leaves the rest as they were", async () => {
+		await completeSetup("Kowalscy");
+		await updateMaintenance({ enabled: true, message: "X" });
 
-		await updateMaintenance({ enabled: true });
+		await updateMaintenance({ subtitle: "Y" });
 
-		expect(set).toHaveBeenCalledWith({ maintenanceMode: true });
+		expect(await storedConfig()).toMatchObject({
+			maintenanceMode: true,
+			maintenanceMessage: "X",
+			maintenanceSubtitle: "Y",
+			maintenanceIcon: null,
+		});
 	});
 
-	it("throws when no instance_config row exists", async () => {
-		mockUpdateById(""); // select returns [] -> row undefined
-		const limit = vi.fn().mockResolvedValue([]);
-		const from = vi.fn().mockReturnValue({ limit });
-		const select = vi.fn().mockReturnValue({ from });
-		const update = vi.fn();
-		mockGetDb.mockReturnValue({ select, update } as never);
-
-		await expect(updateMaintenance({ enabled: true })).rejects.toThrow(/no instance_config row/i);
-	});
-
-	it("re-reads fresh values after update invalidates cache", async () => {
-		let dbRow: Record<string, unknown> = { maintenanceMode: false, id: "inst-1" };
-		const limit = vi.fn().mockImplementation(() => Promise.resolve([dbRow]));
-		const from = vi.fn().mockReturnValue({ limit });
-		const select = vi.fn().mockReturnValue({ from });
-		const where = vi.fn().mockResolvedValue([]);
-		const set = vi.fn().mockReturnValue({ where });
-		const update = vi.fn().mockReturnValue({ set });
-		mockGetDb.mockReturnValue({ select, update } as never);
-
-		const first = await getMaintenanceConfig();
-		expect(first.enabled).toBe(false);
-
-		dbRow = { maintenanceMode: true, id: "inst-1" }; // simulate persisted change
-		await updateMaintenance({ enabled: true }); // invalidates cache
-
-		const second = await getMaintenanceConfig();
-		expect(second.enabled).toBe(true);
+	it("throws when the instance has no config row", async () => {
+		await expect(updateMaintenance({ enabled: true })).rejects.toThrow(/instance_config/);
 	});
 });
 
 describe("YouTube connection storage", () => {
-	function mockSelectRow(row: Record<string, unknown>) {
-		const limit = vi.fn().mockResolvedValue([row]);
-		const from = vi.fn().mockReturnValue({ limit });
-		const select = vi.fn().mockReturnValue({ from });
-		mockGetDb.mockReturnValue({ select } as never);
-		return { select };
-	}
+	it("reports the instance as disconnected until a channel is stored", async () => {
+		await completeSetup("Kowalscy");
 
-	describe("getYoutubeConnection", () => {
-		it("reports disconnected when no channel id is stored", async () => {
-			mockSelectRow({
-				channelId: null,
-				channelTitle: null,
-				connectedAt: null,
-				connectedBy: null,
-			});
+		expect(await getYoutubeConnection()).toEqual({
+			connected: false,
+			channelId: null,
+			channelTitle: null,
+			connectedAt: null,
+			connectedBy: null,
+		});
+		expect(await getYoutubeRefreshToken()).toBeNull();
+	});
 
-			const conn = await getYoutubeConnection();
+	it("stores the channel, the opaque encrypted token, who connected and when", async () => {
+		await completeSetup("Kowalscy");
+		const before = Date.now();
 
-			expect(conn).toEqual({
-				connected: false,
-				channelId: null,
-				channelTitle: null,
-				connectedAt: null,
-				connectedBy: null,
-			});
+		await setYoutubeConnection({
+			channelId: "UC123",
+			channelTitle: "Wspólniak Wideo",
+			encryptedRefreshToken: "enc-blob",
+			connectedBy: "admin-1",
 		});
 
-		it("reports connected with stored values", async () => {
-			const at = new Date("2026-07-23T10:00:00Z");
-			mockSelectRow({
-				channelId: "UC123",
-				channelTitle: "Wspólniak Wideo",
-				connectedAt: at,
-				connectedBy: "admin-1",
-			});
-
-			const conn = await getYoutubeConnection();
-
-			expect(conn.connected).toBe(true);
-			expect(conn.channelId).toBe("UC123");
-			expect(conn.channelTitle).toBe("Wspólniak Wideo");
-			expect(conn.connectedBy).toBe("admin-1");
+		expect(await getYoutubeConnection()).toMatchObject({
+			connected: true,
+			channelId: "UC123",
+			channelTitle: "Wspólniak Wideo",
+			connectedBy: "admin-1",
 		});
-
-		it("never returns the refresh token (stays inside the youtube module)", async () => {
-			const { select } = mockSelectRow({ channelId: "UC123" });
-
-			await getYoutubeConnection();
-
-			// the select must not touch the refresh token column
-			expect(select).toHaveBeenCalledWith(
-				expect.not.objectContaining({ youtubeRefreshToken: expect.anything() }),
-			);
+		expect((await getYoutubeConnection()).connectedAt?.getTime() ?? 0).toBeGreaterThanOrEqual(
+			before,
+		);
+		expect(await getYoutubeRefreshToken()).toEqual({
+			encryptedRefreshToken: "enc-blob",
+			channelId: "UC123",
 		});
 	});
 
-	describe("getYoutubeRefreshToken", () => {
-		it("returns the encrypted token + channelId when connected", async () => {
-			mockSelectRow({ encryptedRefreshToken: "enc-blob", channelId: "UC123" });
+	it("has no refresh token to decrypt without a channel, even if a token blob lingers", async () => {
+		await completeSetup("Kowalscy");
+		await testDb().update(instanceConfig).set({ youtubeRefreshToken: "enc-orphan" });
 
-			const row = await getYoutubeRefreshToken();
-
-			expect(row).toEqual({ encryptedRefreshToken: "enc-blob", channelId: "UC123" });
-		});
-
-		it("returns null when no refresh token is stored (not connected)", async () => {
-			mockSelectRow({ encryptedRefreshToken: null, channelId: null });
-
-			expect(await getYoutubeRefreshToken()).toBeNull();
-		});
+		expect(await getYoutubeRefreshToken()).toBeNull();
 	});
 
-	function mockUpdateById(rowId: string) {
-		const idLimit = vi.fn().mockResolvedValue([{ id: rowId }]);
-		const idFrom = vi.fn().mockReturnValue({ limit: idLimit });
-		const select = vi.fn().mockReturnValue({ from: idFrom });
-
-		const where = vi.fn().mockResolvedValue(undefined);
-		const set = vi.fn().mockReturnValue({ where });
-		const update = vi.fn().mockReturnValue({ set });
-
-		mockGetDb.mockReturnValue({ select, update } as never);
-		return { update, set, where };
-	}
-
-	describe("setYoutubeConnection", () => {
-		it("persists channel id, title, encrypted token, who and a timestamp", async () => {
-			const { update, set, where } = mockUpdateById("inst-1");
-
-			await setYoutubeConnection({
+	it("throws when the instance has no config row", async () => {
+		await expect(
+			setYoutubeConnection({
 				channelId: "UC1",
-				channelTitle: "Wspólniak Wideo",
-				encryptedRefreshToken: "enc-blob",
+				channelTitle: "T",
+				encryptedRefreshToken: "enc",
 				connectedBy: "admin-1",
-			});
-
-			expect(update).toHaveBeenCalledWith(instanceConfig);
-			expect(set).toHaveBeenCalledWith(
-				expect.objectContaining({
-					youtubeChannelId: "UC1",
-					youtubeChannelTitle: "Wspólniak Wideo",
-					youtubeRefreshToken: "enc-blob",
-					youtubeConnectedBy: "admin-1",
-					youtubeConnectedAt: expect.any(Date),
-				}),
-			);
-			expect(where).toHaveBeenCalledWith(eq(instanceConfig.id, "inst-1"));
-		});
-
-		it("throws when no instance_config row exists", async () => {
-			const idLimit = vi.fn().mockResolvedValue([]);
-			const idFrom = vi.fn().mockReturnValue({ limit: idLimit });
-			const select = vi.fn().mockReturnValue({ from: idFrom });
-			mockGetDb.mockReturnValue({ select, update: vi.fn() } as never);
-
-			await expect(
-				setYoutubeConnection({
-					channelId: "UC1",
-					channelTitle: "T",
-					encryptedRefreshToken: "enc",
-					connectedBy: "admin-1",
-				}),
-			).rejects.toThrow(/no instance_config row/i);
-		});
+			}),
+		).rejects.toThrow(/instance_config/);
+		await expect(clearYoutubeConnection()).rejects.toThrow(/instance_config/);
 	});
 
-	describe("clearYoutubeConnection", () => {
-		it("nulls every youtube field", async () => {
-			const { set, where } = mockUpdateById("inst-1");
-
-			await clearYoutubeConnection();
-
-			expect(set).toHaveBeenCalledWith({
-				youtubeChannelId: null,
-				youtubeChannelTitle: null,
-				youtubeRefreshToken: null,
-				youtubeConnectedAt: null,
-				youtubeConnectedBy: null,
-			});
-			expect(where).toHaveBeenCalledWith(eq(instanceConfig.id, "inst-1"));
-		});
-	});
-});
-
-// #166 — kod dostępu /share: odczyt zwraca null, gdy kod nieustawiony; format
-// kodu (4–20 cyfr) pilnuje shareCodeSchema przed zapisem.
-describe("share code", () => {
-	/** select z jednym wierszem instance_config (limit 1). */
-	function mockInstanceRow(row: Record<string, unknown>) {
-		const limit = vi.fn().mockResolvedValue([row]);
-		const from = vi.fn().mockReturnValue({ limit });
-		const select = vi.fn().mockReturnValue({ from });
-		mockGetDb.mockReturnValue({ select } as never);
-		return { select, from, limit };
-	}
-
-	/** update where(eq(id)) — zwraca mocki do asercji. */
-	function mockUpdateById(rowId: string) {
-		const where = vi.fn();
-		const set = vi.fn().mockReturnValue({ where });
-		const update = vi.fn().mockReturnValue({ set });
-		const limit = vi.fn().mockResolvedValue([{ id: rowId }]);
-		const from = vi.fn().mockReturnValue({ limit });
-		const select = vi.fn().mockReturnValue({ from });
-		mockGetDb.mockReturnValue({ select, update } as never);
-		return { update, set, where };
-	}
-
-	describe("getShareCode", () => {
-		it("returns the stored code", async () => {
-			mockInstanceRow({ shareCode: "4826" });
-
-			await expect(getShareCode()).resolves.toBe("4826");
+	it("clearing the connection nulls every YouTube field", async () => {
+		await completeSetup("Kowalscy");
+		await setYoutubeConnection({
+			channelId: "UC1",
+			channelTitle: "T",
+			encryptedRefreshToken: "enc",
+			connectedBy: "admin-1",
 		});
 
-		it("returns null when no code is set", async () => {
-			mockInstanceRow({ shareCode: null });
+		await clearYoutubeConnection();
 
-			await expect(getShareCode()).resolves.toBeNull();
+		expect(await getYoutubeConnection()).toEqual({
+			connected: false,
+			channelId: null,
+			channelTitle: null,
+			connectedAt: null,
+			connectedBy: null,
 		});
-	});
-
-	describe("setShareCode", () => {
-		it("saves the code into instance_config", async () => {
-			const { set, where } = mockUpdateById("inst-1");
-
-			await setShareCode("4827");
-
-			expect(set).toHaveBeenCalledWith({ shareCode: "4827" });
-			expect(where).toHaveBeenCalledWith(eq(instanceConfig.id, "inst-1"));
-		});
-
-		it("throws when instance_config row is missing", async () => {
-			const limit = vi.fn().mockResolvedValue([]);
-			const from = vi.fn().mockReturnValue({ limit });
-			const select = vi.fn().mockReturnValue({ from });
-			mockGetDb.mockReturnValue({ select, update: vi.fn() } as never);
-
-			await expect(setShareCode("4827")).rejects.toThrow(/no instance_config row/i);
-		});
+		expect(await getYoutubeRefreshToken()).toBeNull();
 	});
 });

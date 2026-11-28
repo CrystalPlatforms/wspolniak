@@ -7,9 +7,9 @@ import type { ReactionTarget } from "@/db/post-reactions/queries";
 import { ReactionChips, rankReactions } from "./reaction-chips";
 
 /**
- * Chipsy reakcji na karcie feedu: top 3 (desktop) / top 2 (mobile — trzeci
- * chip chowany CSS-em `hidden sm:inline-flex`), sortowanie wg liczby malejąco
- * (remisy w kolejności konfigu), klik = dialog „Kto zareagował".
+ * Chipsy reakcji na karcie feedu: top 3 (na mobile trzeci chowa CSS — HITL),
+ * sortowanie wg liczby malejąco (remisy w kolejności konfigu), klik = dialog
+ * „Kto zareagował".
  * Zero reakcji = komponent nie renderuje nic.
  */
 
@@ -61,13 +61,14 @@ describe("ReactionChips", () => {
 		expect(screen.getByRole("button", { name: "Kto zareagował: serce (3)" })).toBeTruthy();
 	});
 
-	it("trzeci chip jest chowany na mobile (hidden sm:inline-flex)", async () => {
-		stubFetch({ heart: 3, flame: 5, wow: 1 });
+	it("renderuje najwyżej trzy chipsy — kolejne typy nie dostają chipa", async () => {
+		stubFetch({ heart: 3, flame: 5, wow: 1, sad: 1 });
 		render(<ReactionChips target={POST_TARGET} />, { wrapper: createWrapper() });
 
-		const third = await screen.findByRole("button", { name: "Kto zareagował: zdziwienie (1)" });
-		expect(third.classList.contains("hidden")).toBe(true);
-		expect(third.classList.contains("sm:inline-flex")).toBe(true);
+		expect(await screen.findByRole("button", { name: "Kto zareagował: ogień (5)" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Kto zareagował: serce (3)" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Kto zareagował: zdziwienie (1)" })).toBeTruthy();
+		expect(screen.getAllByRole("button", { name: /kto zareagował:/i })).toHaveLength(3);
 	});
 
 	it("nie renderuje nic przy braku reakcji", async () => {

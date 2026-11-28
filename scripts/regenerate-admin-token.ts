@@ -3,8 +3,7 @@
 // Usage: pnpm admin:dev:regenerate (uses .dev.vars)
 //        pnpm admin:production:regenerate (uses .production.vars)
 
-import { magicLinkPath } from "../src/db/identity/magic-link";
-import { getActiveAdmin, regenerateMemberToken } from "../src/db/identity/queries";
+import { getActiveAdmin, magicLinkPath, regenerateMemberToken } from "../src/db/identity";
 import { initDatabaseFromEnv } from "../src/db/setup";
 
 const { DATABASE_HOST, DATABASE_USERNAME, DATABASE_PASSWORD } = process.env;

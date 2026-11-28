@@ -5,7 +5,7 @@
    jak strona feedu (px-4 py-6), karty PostCardSkeleton w kolumnie max-w-2xl
    ze space-y-6. Zero czarnego ekranu i tytułu — splash płynie w feed bez mignięcia.
    Nieprzezroczysty overlay nad całą aplikacją (także nad MaintenanceOverlay
-   z-9999); shimmer szkieletu i reduced-motion żyją w post-card-skeleton.css. */
+   z-9999); shimmer szkieletu i reduced-motion żyją w styles.css (.skeleton). */
 .boot-splash {
 	position: fixed;
 	inset: 0;

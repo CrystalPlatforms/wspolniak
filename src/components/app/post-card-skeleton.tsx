@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import "./post-card-skeleton.css";
 
 /** Domyślna liczba linii opisu w szkieletie (kadans ~24 px jak zwykły tekst). */
 const SKELETON_DESCRIPTION_LINES = 3;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { highlightMentions } from "./mentions-text";
+import { highlightMentions, MENTION_CLASS } from "./mentions-text";
 
 /**
  * Renderuje tekst z `@imię` podświetlonym kolorem marki (zielonym).
@@ -10,7 +10,7 @@ export function MentionText({ text, className }: { text: string; className?: str
 		<p className={className}>
 			{highlightMentions(text).map((segment, index) =>
 				segment.isMention ? (
-					<span key={`m-${segment.text}-${index}`} className="font-medium text-primary">
+					<span key={`m-${segment.text}-${index}`} className={MENTION_CLASS.join(" ")}>
 						{segment.text}
 					</span>
 				) : (

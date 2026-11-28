@@ -37,13 +37,3 @@ export const confirmVideoSchema = z.object({
 });
 
 export type ConfirmVideoRequest = z.infer<typeof confirmVideoSchema>;
-
-/**
- * Wejście `POST /api/video/yt-delete` (Video v2 F3 #197) — usuwanie klipu z
- * YouTube przez admin OAuth. Fire-and-forget: błąd YouTube jest tylko logowany.
- */
-export const youtubeDeleteSchema = z.object({
-	youtubeVideoId: z.string().min(1),
-});
-
-export type YoutubeDeleteRequest = z.infer<typeof youtubeDeleteSchema>;

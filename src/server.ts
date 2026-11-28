@@ -3,7 +3,7 @@
 // Custom CF Workers entry: routes /api/* to Hono, /app/u/* to auth, rest to TanStack Start.
 // `scheduled` handler odpala cron kalendarza (D-0 posty od admina).
 /// <reference types="vite/client" />
-import { MAGIC_LINK_PATH } from "@/db/identity/magic-link";
+import { MAGIC_LINK_PATH } from "@/db/identity";
 import { initDatabaseFromEnv } from "@/db/setup";
 import { resolveDocsRedirect } from "@/docs/host";
 import { apiHono } from "@/hono/api";

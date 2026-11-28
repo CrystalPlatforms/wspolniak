@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { ApiError, api, apiErrorMessage, apiRequest } from "./client";
+import { ApiError, api, apiErrorFromResponse, apiErrorMessage, apiRequest } from "./client";
 
 const mockFetch = vi.fn();
 vi.stubGlobal("fetch", mockFetch);
@@ -79,6 +79,30 @@ describe("api errors", () => {
 		mockFetch.mockRejectedValue(new TypeError("Failed to fetch"));
 
 		await expect(api.get("/x")).rejects.toThrow("Failed to fetch");
+	});
+});
+
+describe("apiErrorFromResponse", () => {
+	it("maps an error body to ApiError with status, server message and details", async () => {
+		const error = await apiErrorFromResponse(
+			json(400, {
+				error: "Validation failed",
+				details: { fieldErrors: { description: ["Too big"] } },
+			}),
+		);
+
+		expect(error).toBeInstanceOf(ApiError);
+		expect(error).toMatchObject({
+			status: 400,
+			message: "Validation failed",
+			details: { fieldErrors: { description: ["Too big"] } },
+		});
+	});
+
+	it("a body without an error string yields the generic message with the status", async () => {
+		await expect(
+			apiErrorFromResponse(new Response("<html>502</html>", { status: 502 })),
+		).resolves.toMatchObject({ status: 502, message: "Błąd serwera (502)", details: undefined });
 	});
 });
 

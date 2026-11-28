@@ -1,36 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import type { ExecutionContext } from "hono";
 import { canDeletePost, canEditPost } from "@/core/authorization";
+import { AppError } from "@/core/errors";
 import { enrichPosts } from "@/core/feed";
 import { notifyMentions, notifyNewPost } from "@/core/notify";
 import { purgePostFiles, syncPostFiles, verifyPostFileKeys } from "@/core/post-files";
 import { deleteYoutubeVideoInBackground } from "@/core/youtube";
 import { deleteAlbumItemsByRefs } from "@/db/albums";
 import { deleteBookmarksByPost } from "@/db/bookmarks";
-import { createMentions, deleteMentionsByPost } from "@/db/mentions/queries";
+import { createMentions, deleteMentionsByPost } from "@/db/mentions";
 import { listPinnedPostIds, unpinPost } from "@/db/pinned-posts";
-import { attachPostFiles, getPostFile } from "@/db/post-files/queries";
-import { voteOnPostPoll } from "@/db/posts/polls";
+import { attachPostFiles, getPostFile } from "@/db/post-files";
 import {
 	addPostImages,
 	countUserPostsToday,
 	createPost,
+	createPostSchema,
 	deletePostImage,
 	getPostById,
+	type PostVideoEntry,
+	type PostWithAuthorAndImages,
 	reorderPostImages,
 	softDeletePost,
 	updatePost,
-} from "@/db/posts/queries";
-import { createPostSchema, updatePostSchema, votePostPollSchema } from "@/db/posts/schema";
+	updatePostSchema,
+	voteOnPostPoll,
+	votePostPollSchema,
+} from "@/db/posts";
 import { createAuthedApi, createHono } from "@/hono/factory";
 import { forbidden, orNotFound, parseJson } from "@/hono/http";
 
 const DAILY_POST_LIMIT = 50;
-
-/** Schemat domeny podstawia `mentions: []` także bez tego pola w żądaniu, a edycja musi
- * rozróżnić brak pola (wspomnienia bez zmian, np. PATCH samych zdjęć) od pustej listy. */
-const patchSchema = updatePostSchema.extend({
-	mentions: updatePostSchema.shape.mentions.removeDefault().optional(),
-});
 
 const postsEndpoint = createAuthedApi();
 
@@ -129,9 +129,54 @@ postsEndpoint.post("/:id/poll/vote", async (c) => {
 	return c.json({ data: result });
 });
 
+/** `imageOrder` odwołuje się do istniejących wierszy po id i do zdjęć z tego żądania po cfImageId. */
+function assertImageOrderKnown(
+	post: PostWithAuthorAndImages,
+	appended: string[],
+	imageOrder: string[] | null | undefined,
+): void {
+	const knownRefs = new Set([...post.images.map((img) => img.id), ...appended]);
+	if (imageOrder?.some((ref) => !knownRefs.has(ref))) {
+		throw new AppError("imageOrder contains unknown image ids", 400);
+	}
+}
+
+/** Dopisuje nowe zdjęcia, potem przestawia kolejność — nowe są adresowane po `cfImageId`. */
+async function appendAndReorderImages(
+	post: PostWithAuthorAndImages,
+	appended: string[],
+	imageOrder: string[] | null | undefined,
+): Promise<void> {
+	const addedImages =
+		appended.length > 0 ? await addPostImages(post.id, appended, post.images.length) : [];
+	if (!imageOrder) return;
+	const rowIdByRef = new Map(post.images.map((img) => [img.id, img.id] as const));
+	for (const image of addedImages) rowIdByRef.set(image.cfImageId, image.id);
+	await reorderPostImages(
+		post.id,
+		imageOrder.map((ref) => rowIdByRef.get(ref) ?? ref),
+	);
+}
+
+/** Wideo, które zniknęły z listy, usuwa serwer w tle — jak przy usuwaniu posta (F3 #197). */
+function scheduleDroppedVideoDeletes(
+	ctx: ExecutionContext,
+	env: Env,
+	previous: PostVideoEntry[],
+	next: PostVideoEntry[] | null | undefined,
+): void {
+	if (next === undefined) return;
+	const kept = new Set((next ?? []).map((video) => video.youtubeVideoId));
+	for (const video of previous) {
+		if (!kept.has(video.youtubeVideoId)) {
+			deleteYoutubeVideoInBackground(ctx, env, video.youtubeVideoId);
+		}
+	}
+}
+
 postsEndpoint.patch("/:id", async (c) => {
 	const user = c.get("user");
-	const data = await parseJson(c, patchSchema);
+	const data = await parseJson(c, updatePostSchema);
 
 	const post = await orNotFound(getPostById(c.req.param("id")));
 
@@ -139,30 +184,21 @@ postsEndpoint.patch("/:id", async (c) => {
 		throw forbidden();
 	}
 
-	const { cfImageIds, imageOrder, videos } = data;
+	// Kolejność sprawdzana przed jakąkolwiek zmianą, by błędne `imageOrder` nie
+	// zostawiło pół zapisanego posta.
+	const appended = data.cfImageIds ?? [];
+	assertImageOrderKnown(post, appended, data.imageOrder);
 
 	// Pliki (#243): sync wg pełnej listy — zostawione zostają, nowe dochodzą
 	// (weryfikacja head w R2), odebrane znikają z bazy i z storage od razu.
 	if (data.files !== undefined) {
-		await syncPostFiles(c.env.POST_FILES, post.id, data.files);
+		await syncPostFiles(c.env.POST_FILES, post.id, data.files ?? []);
 	}
-
-	if (imageOrder) {
-		const knownIds = new Set(post.images.map((img) => img.id));
-		const hasUnknown = imageOrder.some((id) => !knownIds.has(id));
-		if (hasUnknown) {
-			return c.json({ error: "imageOrder contains unknown image ids" }, 400);
-		}
-		await reorderPostImages(post.id, imageOrder);
-	}
-
-	if (cfImageIds && cfImageIds.length > 0) {
-		await addPostImages(post.id, cfImageIds, post.images.length);
-	}
+	await appendAndReorderImages(post, appended, data.imageOrder);
 
 	const updated = await updatePost(post.id, {
 		description: data.description,
-		videos,
+		videos: data.videos === null ? [] : data.videos,
 		location: data.location,
 	});
 
@@ -182,6 +218,8 @@ postsEndpoint.patch("/:id", async (c) => {
 			}),
 		);
 	}
+
+	scheduleDroppedVideoDeletes(c.executionCtx, c.env, post.videos, data.videos);
 
 	return c.json({ data: updated });
 });

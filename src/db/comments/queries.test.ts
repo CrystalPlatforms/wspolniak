@@ -3,16 +3,15 @@
 import { eq } from "drizzle-orm";
 import { seedPost, seedRow, seedUser, setupTestDb, testDb } from "@/test/db";
 import {
-	canAddReply,
 	countCommentsByPosts,
 	countRepliesByComment,
 	createComment,
-	createReply,
 	getCommentById,
 	listCommentsByPost,
 	softDeleteComment,
 	updateCommentBody,
 } from "./queries";
+import { canAddReply } from "./reply-rules";
 import { comments } from "./table";
 
 setupTestDb();
@@ -70,12 +69,12 @@ describe("createComment", () => {
 	});
 });
 
-describe("createReply", () => {
+describe("createComment — reply", () => {
 	it("stores a comment with the given parent", async () => {
 		const { post, authorId } = await seedPost();
 		const parent = await createComment({ postId: post.id, authorId, body: "Komentarz" });
 
-		const reply = await createReply({
+		const reply = await createComment({
 			postId: post.id,
 			parentId: parent.id,
 			authorId,

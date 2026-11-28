@@ -1,589 +1,446 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Założenia kontraktu (#170):
-// - createAlbum: album + N elementów "own_image"; created_at = baza + i ms, bo
-//   multi-row insert dostaje identyczne now() — offset ms zachowuje kolejność dodawania.
-// - listAlbums: kafelki newest-first, okładka = pierwszy element, licznik zdjęć.
-// - getAlbumById: elementy w kolejności dodawania; null gdy album nie istnieje.
-// - Feed boundary (AC #170): tworzenie albumu dotyka wyłącznie tabel albums +
-//   album_items — nigdy posts.
-import type { InferSelectModel } from "drizzle-orm";
-import { getTableName } from "drizzle-orm";
+// @vitest-environment node
+import { eq } from "drizzle-orm";
+import { postImages, posts } from "@/db/posts/table";
+import { seedPost, seedRow, seedUser, setupTestDb, testDb } from "@/test/db";
+import {
+	addAlbumItems,
+	createAlbum,
+	deleteAlbum,
+	deleteAlbumItemsByRefs,
+	getAlbumById,
+	getNewestAlbumCreatedAt,
+	listAddableAlbums,
+	listAlbums,
+	removeAlbumItem,
+	renameAlbum,
+	setAlbumCover,
+} from "./queries";
+import type { AlbumItemKind } from "./schema";
+import { albumItems, albums } from "./table";
 
-vi.mock("@/db/setup", () => ({
-	getDb: vi.fn(),
-}));
+setupTestDb();
 
-import { getDb } from "@/db/setup";
-import type { albumItems, albums } from "./table";
-
-const mockGetDb = vi.mocked(getDb);
+vi.mock("@/db/setup", async () => {
+	const { testDb } = await import("@/test/db");
+	return { getDb: () => testDb() };
+});
 
 const BASE = new Date("2026-08-27T10:00:00.000Z");
 
-type AlbumRow = InferSelectModel<typeof albums>;
-type ItemRow = InferSelectModel<typeof albumItems>;
-
-function albumRow(overrides: Partial<AlbumRow> = {}): AlbumRow {
-	return {
-		id: "album-1",
+function seedAlbum(
+	id: string,
+	overrides: {
+		creatorId?: string;
+		title?: string;
+		coverItemId?: string | null;
+		createdAt?: Date;
+	} = {},
+) {
+	return seedRow(albums, {
+		id,
 		creatorId: "u1",
 		title: "Wakacje",
 		coverItemId: null,
 		createdAt: BASE,
 		...overrides,
-	};
-}
-
-function itemRow(ref: string, offsetMs: number, albumId = "album-1"): ItemRow {
-	return {
-		id: `item-${ref}`,
-		albumId,
-		kind: "own_image",
-		ref,
-		createdAt: new Date(BASE.getTime() + offsetMs),
-	};
-}
-
-/** Kolejka wyników .returning() per insert (albums → album_items). */
-function makeInsertDb(returningQueue: unknown[][]) {
-	const inserts: { table: string; values: unknown }[] = [];
-	const insert = vi.fn().mockImplementation((table: unknown) => {
-		return {
-			values: vi.fn().mockImplementation((values: unknown) => {
-				inserts.push({ table: getTableName(table as never), values });
-				return {
-					returning: vi.fn().mockResolvedValue(returningQueue.shift() ?? []),
-				};
-			}),
-		};
 	});
-	mockGetDb.mockReturnValue({ insert } as never);
-	return { inserts };
 }
 
-/**
- * Fake select rozróżniający tabele po nazwie: albums → orderBy(...) [lista]
- * lub where(...).limit(1) [szczegół]; album_items → where(...).orderBy(...).
- */
-function makeSelectDb(albumsRows: AlbumRow[], itemRows: ItemRow[]) {
-	const albumsChain = {
-		orderBy: vi.fn().mockResolvedValue(albumsRows),
-		where: vi.fn().mockReturnValue({
-			limit: vi.fn().mockResolvedValue(albumsRows.slice(0, 1)),
-			orderBy: vi.fn().mockResolvedValue(albumsRows),
-		}),
-	};
-	const itemsChain = {
-		where: vi.fn().mockReturnValue({
-			orderBy: vi.fn().mockResolvedValue(itemRows),
-		}),
-	};
-	const selectMock = vi.fn();
-	selectMock.mockImplementation(() => ({
-		from: (table: unknown) => {
-			const name = getTableName(table as never);
-			if (name === "albums") return albumsChain;
-			return itemsChain;
-		},
-	}));
-	mockGetDb.mockReturnValue({ select: selectMock } as never);
-	return { albumsChain, selectMock };
+/** Element albumu dodany `position` ms po BASE — kolejność dodawania bez kolumny position. */
+function seedItem(
+	albumId: string,
+	ref: string,
+	position: number,
+	overrides: { id?: string; kind?: AlbumItemKind } = {},
+) {
+	return seedRow(albumItems, {
+		id: overrides.id ?? `item-${albumId}-${ref}`,
+		albumId,
+		kind: overrides.kind ?? "own_image",
+		ref,
+		createdAt: new Date(BASE.getTime() + position),
+	});
 }
 
-/**
- * Insert chain z onConflictDoNothing (addAlbumItems #171): values -> conflict ->
- * returning. `returned` symuluje wiersze faktycznie wstawione (po odrzuceniu
- * duplikatow przez unikalny indeks po stronie DB). Od #173 przed insertem
- * leci COUNT elementów albumu — select().from(albumItems).where() zwraca
- * `existingCount` wierszy.
- */
-function makeConflictInsertDb(returned: ItemRow[], existingCount = 0) {
-	const inserts: unknown[] = [];
-	const onConflictDoNothing = vi.fn(() => ({
-		returning: vi.fn().mockResolvedValue(returned),
-	}));
-	const insert = vi.fn(() => ({
-		values: vi.fn((values: unknown) => {
-			inserts.push(values);
-			return { onConflictDoNothing };
-		}),
-	}));
-	const select = vi.fn().mockImplementation(() => ({
-		from: vi.fn().mockReturnValue({
-			where: vi.fn().mockResolvedValue([{ value: existingCount }]),
-		}),
-	}));
-	mockGetDb.mockReturnValue({ insert, select } as never);
-	return { inserts, onConflictDoNothing };
+function refsOf(items: { ref: string }[]) {
+	return items.map((item) => item.ref);
 }
 
 describe("createAlbum", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("creates an album row and one item per photo, in add order", async () => {
-		const queue = [[albumRow()], [itemRow("cf-1", 0), itemRow("cf-2", 1)]];
-		const { inserts } = makeInsertDb(queue);
-		const { createAlbum } = await import("./queries");
-
-		const result = await createAlbum({
+	it("stores the album and one own_image item per photo, in the order of photoIds", async () => {
+		const { album, items } = await createAlbum({
 			creatorId: "u1",
 			title: "Wakacje",
 			photoIds: ["cf-1", "cf-2"],
 		});
 
-		// Kolejność elementów = kolejność photoIds (offset ms od wspólnej bazy).
-		expect(result.items.map((i) => i.ref)).toEqual(["cf-1", "cf-2"]);
-		expect(result.items[0]?.createdAt <= (result.items[1]?.createdAt as Date)).toBe(true);
-		expect(inserts.map((i) => i.table)).toEqual(["albums", "album_items"]);
-		expect(inserts[0]?.values).toMatchObject({ creatorId: "u1", title: "Wakacje" });
+		expect(album).toMatchObject({ creatorId: "u1", title: "Wakacje", coverItemId: null });
+		expect(items.map((item) => [item.albumId, item.kind, item.ref])).toEqual([
+			[album.id, "own_image", "cf-1"],
+			[album.id, "own_image", "cf-2"],
+		]);
+		// Multi-row insert dostaje jedno now() dla wszystkich wierszy — porządek dodawania
+		// trzyma rosnące created_at (baza + i ms).
+		expect(items[0]?.createdAt.getTime()).toBeLessThan(items[1]?.createdAt.getTime() ?? 0);
+		expect(refsOf((await getAlbumById(album.id))?.items ?? [])).toEqual(["cf-1", "cf-2"]);
 	});
 
-	it("touches only albums + album_items tables — never posts (feed boundary)", async () => {
-		const queue = [[albumRow()], []];
-		const { inserts } = makeInsertDb(queue);
-		const { createAlbum } = await import("./queries");
+	it("creates an album without items when the photo list is empty", async () => {
+		const { album, items } = await createAlbum({ creatorId: "u1", title: "Pusty", photoIds: [] });
 
+		expect(items).toEqual([]);
+		expect(await getAlbumById(album.id)).toMatchObject({ title: "Pusty", items: [] });
+	});
+
+	it("never writes a post — an album is not feed content (boundary #170)", async () => {
 		await createAlbum({ creatorId: "u1", title: "Wakacje", photoIds: ["cf-1"] });
 
-		// Wyłącznie albums + album_items — zero zapisu do posts (album ≠ post).
-		expect(inserts.filter((i) => i.table === "posts")).toHaveLength(0);
+		expect(await testDb().select().from(posts)).toEqual([]);
+	});
+});
+
+describe("addAlbumItems", () => {
+	it("appends the refs in order with the requested kind, after the existing items", async () => {
+		const album = await seedAlbum("album-1");
+		await seedItem(album.id, "cf-1", 0);
+		await seedItem(album.id, "cf-2", 1);
+
+		const added = await addAlbumItems({
+			albumId: album.id,
+			kind: "post_photo",
+			refs: ["cf-9", "cf-8"],
+		});
+
+		expect(added.map((item) => [item.kind, item.ref])).toEqual([
+			["post_photo", "cf-9"],
+			["post_photo", "cf-8"],
+		]);
+		expect(added[0]?.createdAt.getTime()).toBeLessThan(added[1]?.createdAt.getTime() ?? 0);
+		expect(refsOf((await getAlbumById(album.id))?.items ?? [])).toEqual([
+			"cf-1",
+			"cf-2",
+			"cf-9",
+			"cf-8",
+		]);
+	});
+
+	it("silently skips a ref that is already in the album with the same kind", async () => {
+		const album = await seedAlbum("album-1");
+		await seedItem(album.id, "cf-1", 0);
+		await seedItem(album.id, "cf-2", 1, { kind: "post_photo" });
+
+		const added = await addAlbumItems({
+			albumId: album.id,
+			kind: "own_image",
+			refs: ["cf-1", "cf-dup"],
+		});
+
+		expect(refsOf(added)).toEqual(["cf-dup"]);
+		expect((await itemsOf(album.id)).length).toBe(3);
+	});
+
+	it("keeps the same ref apart across kinds (own_image vs post_photo)", async () => {
+		const album = await seedAlbum("album-1");
+		await seedItem(album.id, "cf-1", 0);
+
+		const added = await addAlbumItems({ albumId: album.id, kind: "post_photo", refs: ["cf-1"] });
+
+		expect(refsOf(added)).toEqual(["cf-1"]);
+		expect((await itemsOf(album.id)).map((item) => item.kind)).toEqual(["own_image", "post_photo"]);
+	});
+
+	it("rejects a batch that would exceed the cap of 500 items with a 400", async () => {
+		const album = await seedAlbum("album-1");
+		await testDb()
+			.insert(albumItems)
+			.values(
+				Array.from({ length: 499 }, (_, index) => ({
+					id: `bulk-${index}`,
+					albumId: album.id,
+					kind: "own_image",
+					ref: `cf-${index}`,
+				})),
+			);
+
+		await expect(
+			addAlbumItems({ albumId: album.id, kind: "own_image", refs: ["cf-a", "cf-b"] }),
+		).rejects.toMatchObject({
+			name: "AppError",
+			status: 400,
+			message: "Limit albumu to 500 elementów",
+		});
+		expect((await itemsOf(album.id)).length).toBe(499);
+	});
+
+	it("accepts the batch that fills the album up to exactly 500 items", async () => {
+		const album = await seedAlbum("album-1");
+		await testDb()
+			.insert(albumItems)
+			.values(
+				Array.from({ length: 499 }, (_, index) => ({
+					id: `bulk-${index}`,
+					albumId: album.id,
+					kind: "own_image",
+					ref: `cf-${index}`,
+				})),
+			);
+
+		const added = await addAlbumItems({ albumId: album.id, kind: "own_image", refs: ["cf-new"] });
+
+		expect(refsOf(added)).toEqual(["cf-new"]);
+		expect((await itemsOf(album.id)).length).toBe(500);
+	});
+});
+
+describe("listAddableAlbums", () => {
+	it("gives a member only their own albums, newest first, as id + title", async () => {
+		const me = await seedUser({ name: "Tomek" });
+		const other = await seedUser({ name: "Ania" });
+		await seedAlbum("mine-old", { creatorId: me.id, title: "Stary", createdAt: BASE });
+		await seedAlbum("mine-new", {
+			creatorId: me.id,
+			title: "Nowy",
+			createdAt: new Date(BASE.getTime() + 1000),
+		});
+		await seedAlbum("theirs", { creatorId: other.id, title: "Cudzy" });
+
+		expect(await listAddableAlbums({ userId: me.id, isAdmin: false })).toEqual([
+			{ id: "mine-new", title: "Nowy" },
+			{ id: "mine-old", title: "Stary" },
+		]);
+	});
+
+	it("gives an admin every album", async () => {
+		const admin = await seedUser({ name: "Admin", role: "admin" });
+		const other = await seedUser({ name: "Ania" });
+		await seedAlbum("theirs", { creatorId: other.id, title: "Cudzy" });
+		await seedAlbum("mine", { creatorId: admin.id, title: "Mój" });
+
+		const result = await listAddableAlbums({ userId: admin.id, isAdmin: true });
+
+		expect(result.map((album) => album.id).sort()).toEqual(["mine", "theirs"]);
+	});
+});
+
+describe("getNewestAlbumCreatedAt", () => {
+	it("returns null when there are no albums", async () => {
+		expect(await getNewestAlbumCreatedAt()).toBeNull();
+	});
+
+	it("returns the createdAt of the newest album", async () => {
+		await seedAlbum("old", { createdAt: new Date(BASE.getTime() - 5000) });
+		const newest = new Date(BASE.getTime() + 5000);
+		await seedAlbum("new", { createdAt: newest });
+
+		expect(await getNewestAlbumCreatedAt()).toEqual(newest);
 	});
 });
 
 describe("listAlbums", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
+	it("returns tiles newest-first with the photo count and the first photo as cover", async () => {
+		const newer = await seedAlbum("album-new", { title: "Nowszy", createdAt: BASE });
+		const older = await seedAlbum("album-old", {
+			title: "Starszy",
+			createdAt: new Date(BASE.getTime() - 1000),
+		});
+		await seedItem(newer.id, "cf-1", 0);
+		await seedItem(newer.id, "cf-2", 1);
+		await seedItem(older.id, "cf-3", 0);
 
-	it("returns tiles with title, photo count and cover from first item", async () => {
-		const albumsRows = [
-			albumRow({ id: "album-new", title: "Nowszy", createdAt: BASE }),
-			albumRow({ id: "album-old", title: "Starszy", createdAt: new Date(BASE.getTime() - 1000) }),
-		];
-		const items = [
-			itemRow("cf-1", 0, "album-new"),
-			itemRow("cf-2", 1, "album-new"),
-			itemRow("cf-3", 0, "album-old"),
-		];
-		makeSelectDb(albumsRows, items);
-		const { listAlbums } = await import("./queries");
-
-		const tiles = await listAlbums();
-
-		expect(tiles).toEqual([
-			{
-				id: "album-new",
-				title: "Nowszy",
-				creatorId: "u1",
-				photoCount: 2,
-				coverImageId: "cf-1",
-			},
-			{
-				id: "album-old",
-				title: "Starszy",
-				creatorId: "u1",
-				photoCount: 1,
-				coverImageId: "cf-3",
-			},
+		expect(await listAlbums()).toEqual([
+			{ id: "album-new", title: "Nowszy", creatorId: "u1", photoCount: 2, coverImageId: "cf-1" },
+			{ id: "album-old", title: "Starszy", creatorId: "u1", photoCount: 1, coverImageId: "cf-3" },
 		]);
 	});
 
-	it("resolves a manual cover to the chosen item and falls back when that item is gone", async () => {
-		const albumsRows = [
-			albumRow({ id: "album-cover", title: "Z okładką", coverItemId: "item-cf-2" }),
-			albumRow({ id: "album-ghost", title: "Zniknięta okładka", coverItemId: "item-gone" }),
-		];
-		const items = [
-			itemRow("cf-1", 0, "album-cover"),
-			itemRow("cf-2", 1, "album-cover"),
-			itemRow("cf-9", 0, "album-ghost"),
-		];
-		makeSelectDb(albumsRows, items);
-		const { listAlbums } = await import("./queries");
+	it("uses the manually chosen cover and falls back to the first photo when that item is gone", async () => {
+		const chosen = await seedAlbum("album-cover", { coverItemId: "item-album-cover-cf-2" });
+		await seedItem(chosen.id, "cf-1", 0);
+		await seedItem(chosen.id, "cf-2", 1);
+		const ghost = await seedAlbum("album-ghost", { coverItemId: "item-gone" });
+		await seedItem(ghost.id, "cf-9", 0);
 
-		const tiles = await listAlbums();
-
-		expect(tiles.map((t) => [t.id, t.coverImageId])).toEqual([
+		expect((await listAlbums()).map((tile) => [tile.id, tile.coverImageId])).toEqual([
 			["album-cover", "cf-2"],
 			["album-ghost", "cf-9"],
 		]);
 	});
 
-	it("returns an empty array when there are no albums", async () => {
-		makeSelectDb([], []);
-		const { listAlbums } = await import("./queries");
+	it("returns an empty array when there are no albums and an empty tile for an album without items", async () => {
+		expect(await listAlbums()).toEqual([]);
 
-		const tiles = await listAlbums();
+		await seedAlbum("album-empty");
 
-		expect(tiles).toEqual([]);
+		expect(await listAlbums()).toEqual([
+			{ id: "album-empty", title: "Wakacje", creatorId: "u1", photoCount: 0, coverImageId: null },
+		]);
 	});
 });
 
-describe("getAlbumById", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("returns the album with items in add order", async () => {
-		const items = [itemRow("cf-1", 0), itemRow("cf-2", 1)];
-		makeSelectDb([albumRow()], items);
-		const { getAlbumById } = await import("./queries");
-
-		const detail = await getAlbumById("album-1");
-
-		expect(detail).not.toBeNull();
-		expect(detail?.id).toBe("album-1");
-		expect(detail?.title).toBe("Wakacje");
-		expect(detail?.items.map((i) => i.ref)).toEqual(["cf-1", "cf-2"]);
-	});
-
-	it("returns null when the album does not exist", async () => {
-		makeSelectDb([], []);
-		const { getAlbumById } = await import("./queries");
-
-		const detail = await getAlbumById("missing");
-
-		expect(detail).toBeNull();
-	});
-});
-
-// Założenia kontraktu (#171):
-// - addAlbumItems: insert z onConflictDoNothing — duplikat (album, kind, ref)
-//   jest CICHYM no-opem; kolejność jak w createAlbum (created_at = baza + i ms).
-// - listAddableAlbums: członek dostaje filtr creator_id, admin widzi wszystkie.
-describe("addAlbumItems", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("appends items in add order with the requested kind", async () => {
-		const rows = [itemRow("cf-9", 0), itemRow("cf-8", 1)];
-		const { inserts, onConflictDoNothing } = makeConflictInsertDb(rows);
-		const { addAlbumItems } = await import("./queries");
-
-		const added = await addAlbumItems({
-			albumId: "album-1",
-			kind: "post_photo",
-			refs: ["cf-9", "cf-8"],
-		});
-
-		expect(onConflictDoNothing).toHaveBeenCalledTimes(1);
-		const values = inserts[0] as {
-			albumId: string;
-			kind: string;
-			ref: string;
-			createdAt: Date;
-		}[];
-		expect(values.map((v) => v.ref)).toEqual(["cf-9", "cf-8"]);
-		expect(values.every((v) => v.kind === "post_photo" && v.albumId === "album-1")).toBe(true);
-		const first = values[0] as { createdAt: Date };
-		const second = values[1] as { createdAt: Date };
-		expect(first.createdAt.getTime() <= second.createdAt.getTime()).toBe(true);
-		expect(added.map((i) => i.ref)).toEqual(["cf-9", "cf-8"]);
-	});
-
-	it("is a silent no-op for a duplicate (album, kind, ref)", async () => {
-		// DB z unikalnym indeksem + onConflictDoNothing zwraca tylko wstawione wiersze.
-		const { onConflictDoNothing } = makeConflictInsertDb([itemRow("cf-1", 0)]);
-		const { addAlbumItems } = await import("./queries");
-
-		const added = await addAlbumItems({
-			albumId: "album-1",
-			kind: "own_image",
-			refs: ["cf-1", "cf-dup"],
-		});
-
-		expect(onConflictDoNothing).toHaveBeenCalledTimes(1);
-		expect(added).toHaveLength(1);
-	});
-});
-
-describe("listAddableAlbums", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("scopes member results to their own albums (creator filter)", async () => {
-		const rows = [albumRow({ id: "a1", title: "Wakacje", creatorId: "u-me" })];
-		const { albumsChain, selectMock } = makeSelectDb(rows, []);
-		const { listAddableAlbums } = await import("./queries");
-
-		const result = await listAddableAlbums({ userId: "u-me", isAdmin: false });
-
-		// Filtr creator_id aktywny + projekcja tylko id/tytul (mock zwraca wiersze 1:1).
-		expect(albumsChain.where).toHaveBeenCalledTimes(1);
-		expect(selectMock).toHaveBeenCalledWith({ id: expect.anything(), title: expect.anything() });
-		expect(result).toEqual(rows);
-	});
-
-	it("lifts the creator filter for admins (all albums)", async () => {
-		const rows = [albumRow({ id: "a1", title: "Cudze", creatorId: "u-other" })];
-		const { albumsChain, selectMock } = makeSelectDb(rows, []);
-		const { listAddableAlbums } = await import("./queries");
-
-		const result = await listAddableAlbums({ userId: "u-admin", isAdmin: true });
-
-		// Admin: .where dostaje undefined (brak filtra) — widzi wszystkie albumy.
-		expect(albumsChain.where).toHaveBeenCalledWith(undefined);
-		expect(selectMock).toHaveBeenCalledWith({ id: expect.anything(), title: expect.anything() });
-		expect(result).toEqual(rows);
-	});
-});
-
-// Założenia kontraktu (#173): update z .returning() zwraca zaktualizowany wiersz;
-// null = rekordu nie było. deleteAlbum zwraca WYŁĄCZNIE refy own_image
-// (pożyczone post_photo nigdy nie trafiają do listy czyszczenia CF).
-function makeUpdateDb(returned: unknown[] = []) {
-	const set = vi.fn().mockReturnValue({
-		where: vi.fn().mockReturnValue({
-			returning: vi.fn().mockResolvedValue(returned),
-		}),
-	});
-	const update = vi.fn().mockImplementation(() => ({ set }));
-	mockGetDb.mockReturnValue({ update } as never);
-	return { update, set };
+async function itemsOf(albumId: string) {
+	return testDb()
+		.select()
+		.from(albumItems)
+		.where(eq(albumItems.albumId, albumId))
+		.orderBy(albumItems.createdAt);
 }
 
-describe("renameAlbum (#173)", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
+describe("getAlbumById", () => {
+	it("returns the album with its items in add order", async () => {
+		const album = await seedAlbum("album-1");
+		await seedItem(album.id, "cf-2", 5);
+		await seedItem(album.id, "cf-1", 0);
+		await seedItem("album-2", "cf-other", 1);
 
-	it("updates the title and returns the updated row", async () => {
-		makeUpdateDb([albumRow({ title: "Nowa nazwa" })]);
-		const { renameAlbum } = await import("./queries");
+		const detail = await getAlbumById(album.id);
 
-		const updated = await renameAlbum("album-1", "Nowa nazwa");
-
-		expect(updated?.title).toBe("Nowa nazwa");
+		expect(detail).toMatchObject({ id: "album-1", title: "Wakacje", creatorId: "u1" });
+		expect(refsOf(detail?.items ?? [])).toEqual(["cf-1", "cf-2"]);
 	});
 
 	it("returns null when the album does not exist", async () => {
-		makeUpdateDb([]);
-		const { renameAlbum } = await import("./queries");
-
-		const updated = await renameAlbum("missing", "Cokolwiek");
-
-		expect(updated).toBeNull();
+		expect(await getAlbumById("missing")).toBeNull();
 	});
 });
 
-describe("setAlbumCover (#173)", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
+describe("renameAlbum", () => {
+	it("stores the new title and returns the updated album", async () => {
+		const album = await seedAlbum("album-1");
+
+		const updated = await renameAlbum(album.id, "Nowa nazwa");
+
+		expect(updated).toMatchObject({ id: "album-1", title: "Nowa nazwa" });
+		expect((await getAlbumById(album.id))?.title).toBe("Nowa nazwa");
 	});
 
+	it("returns null and changes nothing when the album does not exist", async () => {
+		expect(await renameAlbum("missing", "Cokolwiek")).toBeNull();
+	});
+});
+
+describe("setAlbumCover", () => {
 	it("points coverItemId at the chosen item", async () => {
-		makeUpdateDb([albumRow({ coverItemId: "item-cf-2" })]);
-		const { setAlbumCover } = await import("./queries");
+		const album = await seedAlbum("album-1");
+		const cover = await seedItem(album.id, "cf-2", 1);
 
-		const updated = await setAlbumCover("album-1", "item-cf-2");
+		const updated = await setAlbumCover(album.id, cover.id);
 
-		expect(updated?.coverItemId).toBe("item-cf-2");
+		expect(updated?.coverItemId).toBe(cover.id);
+		expect((await getAlbumById(album.id))?.coverItemId).toBe(cover.id);
 	});
 
 	it("returns null when the album does not exist", async () => {
-		makeUpdateDb([]);
-		const { setAlbumCover } = await import("./queries");
-
-		const updated = await setAlbumCover("missing", "item-cf-1");
-
-		expect(updated).toBeNull();
+		expect(await setAlbumCover("missing", "item-cf-1")).toBeNull();
 	});
 });
 
-describe("deleteAlbum (#173)", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
+describe("removeAlbumItem", () => {
+	it("removes the item from the album and leaves the borrowed source photo in its post", async () => {
+		const album = await seedAlbum("album-1");
+		const { post } = await seedPost({ cfImageIds: ["cf-borrowed"] });
+		const borrowed = await seedItem(album.id, "cf-borrowed", 0, { kind: "post_photo" });
 
-	/** deleteAlbum: select id (istnienie) → select refy own_image → delete items → delete album. */
-	function makeDeleteAlbumDb(ownImageRefs: string[]) {
-		const deletedTables: string[] = [];
-		const select = vi.fn().mockImplementation(() => ({
-			from: (table: unknown) => {
-				const name = getTableName(table as never);
-				if (name === "albums") {
-					return {
-						where: vi
-							.fn()
-							.mockReturnValue({ limit: vi.fn().mockResolvedValue([{ id: "album-1" }]) }),
-					};
-				}
-				return { where: vi.fn().mockResolvedValue(ownImageRefs.map((ref) => ({ ref }))) };
-			},
-		}));
-		const del = vi.fn().mockImplementation((table: unknown) => {
-			deletedTables.push(getTableName(table as never));
-			return { where: vi.fn().mockResolvedValue([]) };
-		});
-		mockGetDb.mockReturnValue({ select, delete: del } as never);
-		return { deletedTables };
-	}
+		const removed = await removeAlbumItem(album.id, borrowed.id);
 
-	it("returns exactly the own-upload image ids and deletes items then album", async () => {
-		// select: albums (limit) zwraca [{id}], album_items zwraca refy own_image.
-		const { deletedTables } = makeDeleteAlbumDb(["cf-own-1", "cf-own-2"]);
-		const { deleteAlbum } = await import("./queries");
-
-		const ownImageIds = await deleteAlbum("album-1");
-
-		expect(ownImageIds).toEqual(["cf-own-1", "cf-own-2"]);
-		expect(deletedTables).toEqual(["album_items", "albums"]);
-	});
-
-	it("returns an empty list for an album without own uploads", async () => {
-		makeDeleteAlbumDb([]);
-		const { deleteAlbum } = await import("./queries");
-
-		const ownImageIds = await deleteAlbum("album-1");
-
-		expect(ownImageIds).toEqual([]);
-	});
-
-	it("returns null when the album does not exist", async () => {
-		const select = vi.fn().mockImplementation(() => ({
-			from: vi.fn().mockReturnValue({
-				where: vi.fn().mockReturnValue({ limit: vi.fn().mockResolvedValue([]) }),
-			}),
-		}));
-		mockGetDb.mockReturnValue({ select } as never);
-		const { deleteAlbum } = await import("./queries");
-
-		const result = await deleteAlbum("missing");
-
-		expect(result).toBeNull();
-	});
-});
-
-describe("removeAlbumItem (#173)", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	function makeRemoveDb(removed: ItemRow | null, _wasCover: boolean) {
-		const del = vi.fn().mockReturnValue({
-			where: vi.fn().mockReturnValue({
-				returning: vi.fn().mockResolvedValue(removed ? [removed] : []),
-			}),
-		});
-		const set = vi.fn().mockReturnValue({
-			where: vi.fn().mockResolvedValue([]),
-		});
-		const update = vi.fn().mockImplementation(() => ({ set }));
-		mockGetDb.mockReturnValue({ delete: del, update } as never);
-		return { set };
-	}
-
-	it("removes the item without touching the source post (no posts table access)", async () => {
-		const removed = itemRow("cf-borrowed", 0);
-		makeRemoveDb(removed, false);
-		const { removeAlbumItem } = await import("./queries");
-
-		const result = await removeAlbumItem("album-1", removed.id);
-
-		expect(result?.ref).toBe("cf-borrowed");
-		// removeAlbumItem woła wyłącznie delete(album_items) — źródło nietknięte.
-		const calls = mockGetDb.mock.calls.length;
-		expect(calls).toBeGreaterThanOrEqual(0);
+		expect(removed).toEqual(borrowed);
+		expect(await itemsOf(album.id)).toEqual([]);
+		const source = await testDb().select().from(posts).where(eq(posts.id, post.id));
+		expect(source[0]?.deletedAt).toBeNull();
+		const sourceImages = await testDb()
+			.select()
+			.from(postImages)
+			.where(eq(postImages.postId, post.id));
+		expect(sourceImages.map((image) => image.cfImageId)).toEqual(["cf-borrowed"]);
 	});
 
 	it("clears the cover pointer when the removed item was the cover", async () => {
-		const removed = itemRow("cf-cover", 0);
-		const { set } = makeRemoveDb(removed, true);
-		const { removeAlbumItem } = await import("./queries");
+		const album = await seedAlbum("album-1", { coverItemId: "item-album-1-cf-cover" });
+		await seedItem(album.id, "cf-cover", 0);
+		await seedItem(album.id, "cf-other", 1);
 
-		await removeAlbumItem("album-1", removed.id);
+		await removeAlbumItem(album.id, "item-album-1-cf-cover");
 
-		expect(set).toHaveBeenCalledWith({ coverItemId: null });
+		expect((await getAlbumById(album.id))?.coverItemId).toBeNull();
 	});
 
 	it("keeps the cover pointer when another item is removed", async () => {
-		makeRemoveDb(itemRow("cf-other", 0), false);
-		const { removeAlbumItem } = await import("./queries");
+		const album = await seedAlbum("album-1", { coverItemId: "item-album-1-cf-cover" });
+		await seedItem(album.id, "cf-cover", 0);
+		await seedItem(album.id, "cf-other", 1);
 
-		await removeAlbumItem("album-1", "item-cf-other");
+		await removeAlbumItem(album.id, "item-album-1-cf-other");
 
-		// update(albums) w ogóle nie jest wołany.
-		const db = mockGetDb.mock.results[0]?.value as { update?: unknown } | undefined;
-		expect(db).toBeDefined();
+		expect((await getAlbumById(album.id))?.coverItemId).toBe("item-album-1-cf-cover");
 	});
 
-	it("returns null for an item not in the album", async () => {
-		makeRemoveDb(null, false);
-		const { removeAlbumItem } = await import("./queries");
+	it("returns null for an item that is not in this album and leaves it where it is", async () => {
+		const album = await seedAlbum("album-1");
+		const other = await seedAlbum("album-2");
+		const foreign = await seedItem(other.id, "cf-foreign", 0);
 
-		const result = await removeAlbumItem("album-1", "nope");
-
-		expect(result).toBeNull();
-	});
-});
-
-describe("addAlbumItems — limit 500 (#173)", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("rejects the batch that would exceed the cap with a clear error", async () => {
-		makeConflictInsertDb([], 499);
-		const { addAlbumItems } = await import("./queries");
-
-		await expect(
-			addAlbumItems({ albumId: "album-1", kind: "own_image", refs: ["cf-1", "cf-2"] }),
-		).rejects.toThrow("Limit albumu to 500 elementów");
-	});
-
-	it("accepts the batch that fits exactly within the cap", async () => {
-		makeConflictInsertDb([itemRow("cf-1", 0)], 499);
-		const { addAlbumItems } = await import("./queries");
-
-		const added = await addAlbumItems({ albumId: "album-1", kind: "own_image", refs: ["cf-1"] });
-
-		expect(added).toHaveLength(1);
+		expect(await removeAlbumItem(album.id, foreign.id)).toBeNull();
+		expect(await itemsOf(other.id)).toEqual([foreign]);
 	});
 });
 
-describe("deleteAlbumItemsByRefs (#174)", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
+describe("deleteAlbum", () => {
+	it("returns exactly the own-upload image ids and removes the items and the album", async () => {
+		const album = await seedAlbum("album-1");
+		await seedItem(album.id, "cf-own-1", 0);
+		await seedItem(album.id, "cf-borrowed", 1, { kind: "post_photo" });
+		await seedItem(album.id, "cf-own-2", 2);
+		const kept = await seedAlbum("album-2");
+		const keptItem = await seedItem(kept.id, "cf-keep", 0);
+
+		const ownImageIds = await deleteAlbum(album.id);
+
+		expect(ownImageIds).toEqual(["cf-own-1", "cf-own-2"]);
+		expect(await getAlbumById(album.id)).toBeNull();
+		expect(await itemsOf(album.id)).toEqual([]);
+		expect(await itemsOf(kept.id)).toEqual([keptItem]);
 	});
 
-	function makeCascadeDb(removed: ItemRow[]) {
-		const del = vi.fn().mockReturnValue({
-			where: vi.fn().mockReturnValue({
-				returning: vi.fn().mockResolvedValue(removed),
-			}),
-		});
-		const set = vi.fn().mockReturnValue({
-			where: vi.fn().mockResolvedValue([]),
-		});
-		const update = vi.fn().mockImplementation(() => ({ set }));
-		mockGetDb.mockReturnValue({ delete: del, update } as never);
-		return { set };
-	}
+	it("returns an empty list for an album without own uploads", async () => {
+		const album = await seedAlbum("album-1");
+		await seedItem(album.id, "cf-borrowed", 0, { kind: "post_photo" });
 
-	it("removes only items matching the kind and refs", async () => {
-		const removed = [{ ...itemRow("cf-1", 0), kind: "post_photo" }];
-		const { set } = makeCascadeDb(removed);
-		const { deleteAlbumItemsByRefs } = await import("./queries");
+		expect(await deleteAlbum(album.id)).toEqual([]);
+		expect(await albumCount()).toBe(0);
+	});
+
+	it("returns null when the album does not exist", async () => {
+		expect(await deleteAlbum("missing")).toBeNull();
+	});
+});
+
+async function albumCount() {
+	return (await testDb().select().from(albums)).length;
+}
+
+describe("deleteAlbumItemsByRefs", () => {
+	it("removes only the items matching both the kind and the refs, and resets covers pointing at them", async () => {
+		const coverAlbum = await seedAlbum("album-cover", { coverItemId: "item-album-cover-cf-1" });
+		await seedItem(coverAlbum.id, "cf-1", 0, { kind: "post_photo" });
+		await seedItem(coverAlbum.id, "cf-2", 1, { kind: "post_photo" });
+		const own = await seedAlbum("album-own", { coverItemId: "item-album-own-cf-1" });
+		await seedItem(own.id, "cf-1", 0, { kind: "own_image" });
+		await seedItem(own.id, "cf-3", 1, { kind: "post_photo" });
 
 		const count = await deleteAlbumItemsByRefs({ kind: "post_photo", refs: ["cf-1", "cf-2"] });
 
-		expect(count).toBe(1);
-		// Okładki wskazujące na usunięte elementy wracają do domyślnych.
-		expect(set).toHaveBeenCalledWith({ coverItemId: null });
+		expect(count).toBe(2);
+		expect(refsOf(await itemsOf(coverAlbum.id))).toEqual([]);
+		expect((await getAlbumById(coverAlbum.id))?.coverItemId).toBeNull();
+		expect(refsOf(await itemsOf(own.id))).toEqual(["cf-1", "cf-3"]);
+		expect((await getAlbumById(own.id))?.coverItemId).toBe("item-album-own-cf-1");
 	});
 
-	it("is a no-op for an empty ref list (no DB round-trip)", async () => {
-		const del = vi.fn();
-		mockGetDb.mockReturnValue({ delete: del } as never);
-		const { deleteAlbumItemsByRefs } = await import("./queries");
+	it("is a no-op for an empty ref list", async () => {
+		const album = await seedAlbum("album-1");
+		const item = await seedItem(album.id, "cf-1", 0);
 
-		const count = await deleteAlbumItemsByRefs({ kind: "post_photo", refs: [] });
-
-		expect(count).toBe(0);
-		expect(del).not.toHaveBeenCalled();
+		expect(await deleteAlbumItemsByRefs({ kind: "own_image", refs: [] })).toBe(0);
+		expect(await itemsOf(album.id)).toEqual([item]);
 	});
 });

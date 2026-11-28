@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { DeliveryOutcome } from "@/db/push-delivery-events/queries";
+import type { DeliveryOutcome } from "@/db/push-delivery-events";
 
 type PushPayloadInput =
 	| { type: "new_post"; authorName: string; postId: string }

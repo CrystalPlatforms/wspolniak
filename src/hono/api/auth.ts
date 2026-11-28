@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { setCookie } from "hono/cookie";
-import { hashToken } from "@/db/identity/crypto";
-import { findUserByTokenHash } from "@/db/identity/queries";
 import {
 	createSessionCookie,
+	findUserByTokenHash,
 	SESSION_COOKIE_NAME,
 	sessionCookieOptions,
-} from "@/db/identity/session";
+} from "@/db/identity";
 import { createHono } from "@/hono/factory";
+import { sha256Hex } from "@/lib/crypto";
 
 const authRoute = createHono();
 
 authRoute.get("/:token", async (c) => {
-	const user = await findUserByTokenHash(await hashToken(c.req.param("token")));
+	const user = await findUserByTokenHash(await sha256Hex(c.req.param("token")));
 
 	if (!user) {
 		return c.redirect("/auth/error");

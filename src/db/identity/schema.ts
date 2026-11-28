@@ -10,6 +10,3 @@ export const createMemberSchema = z.object({ name: memberName });
 export const updateMemberNameSchema = z.object({
 	name: memberName.max(30, "Name max 30 characters"),
 });
-
-export type CreateMemberRequest = z.infer<typeof createMemberSchema>;
-export type UpdateMemberNameRequest = z.infer<typeof updateMemberNameSchema>;

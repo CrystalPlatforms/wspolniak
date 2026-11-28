@@ -2,11 +2,15 @@
 // AES-GCM encryption of the YouTube refresh token at rest.
 // The IV is stored alongside the ciphertext (iv || ciphertext), base64-encoded.
 
+import { base64ToBytes, bytesToBase64 } from "@/lib/encoding";
+
 const IV_LENGTH = 12; // 96-bit IV — recommended for AES-GCM
 
 export async function importEncryptionKey(rawKeyBase64: string): Promise<CryptoKey> {
-	const raw = base64ToBytes(rawKeyBase64);
-	return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+	return crypto.subtle.importKey("raw", base64ToBytes(rawKeyBase64), { name: "AES-GCM" }, false, [
+		"encrypt",
+		"decrypt",
+	]);
 }
 
 export async function encryptRefreshToken(plaintext: string, key: CryptoKey): Promise<string> {
@@ -26,17 +30,4 @@ export async function decryptRefreshToken(stored: string, key: CryptoKey): Promi
 	const ciphertext = bytes.slice(IV_LENGTH);
 	const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
 	return new TextDecoder().decode(plain);
-}
-
-function base64ToBytes(b64: string) {
-	const binary = atob(b64);
-	const bytes = new Uint8Array(binary.length);
-	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-	return bytes;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-	let binary = "";
-	for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-	return btoa(binary);
 }

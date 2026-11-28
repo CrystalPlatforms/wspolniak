@@ -11,13 +11,15 @@ import { SkeletonLine } from "@/components/app/post-card-skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Loader } from "@/components/ui/loader";
+import { MAX_COMMENT_LENGTH } from "@/db/comments/schema";
+import type { Role } from "@/db/identity/table";
 
 interface CommentSectionProps {
 	postId: string;
 	currentUserId: string;
 	/** Imię zalogowanego — trafia do optymistycznego komentarza, zanim odpowie serwer. */
 	currentUserName: string;
-	currentUserRole: string;
+	currentUserRole: Role;
 	/**
 	 * Choreografia #147: czy etap `comments` jest odsłonięty. `false` →
 	 * szkielety linii (lista i formularz czekają; fetch leci w tle).
@@ -59,7 +61,7 @@ export function CommentSection({
 		mutationFn: ({ body, mentions: ms }: { body: string; mentions: Mention[] }) =>
 			addComment(postId, { body, mentions: ms }),
 		onMutate: async ({ body }) => optimistic.onMutate(body),
-		onError: (error, _vars, context) => optimistic.onError(error, "", context),
+		onError: (error, _variables, context) => optimistic.onError(error, context),
 		onSuccess: async () => {
 			setNewComment("");
 			setMentions([]);
@@ -116,11 +118,13 @@ export function CommentSection({
 					onMentionsChange={setMentions}
 					currentUserId={currentUserId}
 					placeholder="Napisz komentarz... (@aby kogoś oznaczyć)"
-					maxLength={1000}
+					maxLength={MAX_COMMENT_LENGTH}
 					rows={2}
 				/>
 				<div className="flex items-center justify-between">
-					<span className="text-xs text-muted-foreground">{newComment.length}/1000</span>
+					<span className="text-xs text-muted-foreground">
+						{newComment.length}/{MAX_COMMENT_LENGTH}
+					</span>
 					<div className="flex items-center gap-2">
 						<Button
 							className="h-11 sm:h-8"

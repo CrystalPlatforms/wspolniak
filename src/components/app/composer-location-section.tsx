@@ -35,9 +35,9 @@ const PostLocationPicker = lazy(() => import("@/components/app/post-location-pic
 
 /**
  * Dialog lokalizacji (#242, reviza usera: zamiast rozwijanej sekcji): mapa
- * Leaflet + opcjonalna etykieta. Bez pinezki "Zapisz" jest zablokowany.
- * Edycja działa na kopii szkicu — "Anuluj" odrzuca, zapis waliduje schematem
- * wysyłki (zakresy geo + limit etykiety).
+ * Leaflet + wymagana nazwa. Bez pinezki "Zapisz" jest zablokowany.
+ * Edycja działa na kopii szkicu — "Anuluj" odrzuca, zapis waliduje
+ * `locationDraftError` (nazwa + schemat wysyłki).
  */
 export function ComposerLocationDialog({
 	open,
@@ -45,31 +45,29 @@ export function ComposerLocationDialog({
 	value,
 	onSave,
 }: ComposerLocationDialogProps) {
-	const [pin, setPin] = useState<LocationDraft | null>(null);
+	/** Pinezka osobno od nazwy — wpisanie nazwy bez pinezki nie może fabrykować współrzędnych (0, 0). */
+	const [pin, setPin] = useState<{ lat: number; lng: number } | null>(null);
+	const [label, setLabel] = useState("");
 	const [error, setError] = useState<string | null>(null);
 
 	// Otwarcie = start od kopii zapisanego szkicu (albo czysta mapa, centrum PL).
 	useEffect(() => {
 		if (open) {
-			setPin(value ? { ...value } : null);
+			setPin(value ? { lat: value.lat, lng: value.lng } : null);
+			setLabel(value?.label ?? "");
 			setError(null);
 		}
 	}, [open, value]);
 
 	function handleSave() {
 		if (!pin) return;
-		// Nazwa jest wymagana (reviza usera) — bez niej nie ma zapisu.
-		const label = pin.label.trim();
-		if (!label) {
-			setError("Podaj nazwę miejsca");
+		const draft: LocationDraft = { lat: pin.lat, lng: pin.lng, label };
+		const draftError = locationDraftError(draft);
+		if (draftError) {
+			setError(draftError);
 			return;
 		}
-		const parsed = postLocationSchema.safeParse({ lat: pin.lat, lng: pin.lng, label });
-		if (!parsed.success) {
-			setError(parsed.error.issues[0]?.message ?? "Sprawdź lokalizację");
-			return;
-		}
-		onSave({ lat: pin.lat, lng: pin.lng, label });
+		onSave({ lat: draft.lat, lng: draft.lng, label: draft.label.trim() });
 		onOpenChange(false);
 	}
 
@@ -87,12 +85,7 @@ export function ComposerLocationDialog({
 							</div>
 						}
 					>
-						<PostLocationPicker
-							value={pin ? { lat: pin.lat, lng: pin.lng } : null}
-							onChange={(v) =>
-								setPin((prev) => (v ? { lat: v.lat, lng: v.lng, label: prev?.label ?? "" } : null))
-							}
-						/>
+						<PostLocationPicker value={pin} onChange={setPin} />
 					</Suspense>
 					<div>
 						<label
@@ -103,14 +96,8 @@ export function ComposerLocationDialog({
 						</label>
 						<input
 							id="composer-location-label"
-							value={pin?.label ?? ""}
-							onChange={(e) =>
-								setPin((prev) => ({
-									lat: prev?.lat ?? 0,
-									lng: prev?.lng ?? 0,
-									label: e.target.value,
-								}))
-							}
+							value={label}
+							onChange={(e) => setLabel(e.target.value)}
 							maxLength={200}
 							placeholder="np. Domek babci"
 							className={`${FIELD_CLASS} mt-1 px-2 py-1.5 text-sm`}
@@ -136,14 +123,43 @@ export function ComposerLocationDialog({
 	);
 }
 
-/** Walidacja szkicu schematem wysyłki; zwraca komunikat albo null (submit/testy). */
+/** Payload lokalizacji do wysyłki — zawsze z nazwą (jedyna reguła poniżej tego wymaga). */
+export interface ResolvedLocation {
+	lat: number;
+	lng: number;
+	label: string;
+}
+
+/**
+ * Jedyna reguła szkicu lokalizacji — dla dialogu przy zapisie i dla wysyłki
+ * obu formularzy: nazwa wymagana, brak pinezki (0, 0) to błąd zamiast cichego
+ * usunięcia, reszta z schematu wysyłki (zakresy geo + limit etykiety).
+ * null = szkic poprawny.
+ */
 export function locationDraftError(draft: LocationDraft): string | null {
 	const label = draft.label.trim();
+	if (draft.lat === 0 && draft.lng === 0) {
+		return "Wskaż miejsce na mapie albo usuń lokalizację z posta";
+	}
+	// Zakresy geo i limit nazwy — z schematu; pusta nazwa osobno (Zod dałby angielski komunikat).
 	const parsed = postLocationSchema.safeParse({
 		lat: draft.lat,
 		lng: draft.lng,
 		...(label ? { label } : {}),
 	});
-	if (parsed.success) return null;
-	return parsed.error.issues[0]?.message ?? "Sprawdź lokalizację przed publikacją";
+	if (!parsed.success) {
+		return parsed.error.issues[0]?.message ?? "Sprawdź lokalizację przed publikacją";
+	}
+	return label ? null : "Podaj nazwę miejsca";
+}
+
+/** Szkic do payloadu wysyłki: null bez szkicu, `error` zamiast lokalizacji gdy nie przechodzi reguły. */
+export function resolveLocationDraft(draft: LocationDraft | null): {
+	location: ResolvedLocation | null;
+	error: string | null;
+} {
+	if (!draft) return { location: null, error: null };
+	const error = locationDraftError(draft);
+	if (error) return { location: null, error };
+	return { location: { lat: draft.lat, lng: draft.lng, label: draft.label.trim() }, error: null };
 }

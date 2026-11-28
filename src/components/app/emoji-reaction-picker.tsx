@@ -28,6 +28,15 @@ const GAP = 16;
 const EmojiReactionPill = lazy(() => import("./emoji-reaction-pill"));
 const EDGE = 8;
 
+/** Jeden rozmiar pickera (rewizja HITL #161): duże emoji, duży touch target. */
+const SIZE = {
+	trigger: "size-10",
+	icon: 20,
+	emoji: 34,
+	pill: "gap-1 p-1.5",
+	burst: 34,
+} as const;
+
 /**
  * Pill w portalu do body: fixed pozycjonowanie ucieka z overflow/sticky
  * kontekstow stron (np. kolumna posta z overflowY: auto obcinala babeklek).
@@ -37,14 +46,6 @@ function PillLayer({ children }: { children: ReactNode }) {
 	if (typeof document === "undefined") return children;
 	return createPortal(children, document.body);
 }
-
-const SIZES = {
-	sm: { trigger: "size-8", icon: 16, emoji: 26, pill: "gap-0.5 p-1", burst: 26 },
-	md: { trigger: "size-10", icon: 20, emoji: 34, pill: "gap-1 p-1.5", burst: 34 },
-	lg: { trigger: "size-12", icon: 24, emoji: 42, pill: "gap-1.5 p-2", burst: 42 },
-} as const;
-
-type Align = "left" | "center" | "right";
 
 /**
  * Pozycja pilli we współrzędnych VIEWPORTU (portal do body, position: fixed) —
@@ -76,25 +77,8 @@ function SmilePlusIcon({ size }: { size: number }) {
 	);
 }
 
-/** Prostokąt kotwicy pilli — DOMRect spełnia ten kształt (kafel/trigger),
- *  a tryb „Zareaguj" w czacie (#161) podaje zmierzony wcześniej rect dymka. */
-export interface RectLike {
-	left: number;
-	top: number;
-	right: number;
-	bottom: number;
-	width: number;
-	height: number;
-}
-
-function getPlacement(trigger: RectLike, width: number, height: number, align: Align): Placement {
-	const anchored =
-		align === "left"
-			? trigger.left
-			: align === "right"
-				? trigger.right - width
-				: trigger.left + trigger.width / 2 - width / 2;
-
+function getPlacement(trigger: DOMRect, width: number, height: number): Placement {
+	const anchored = trigger.left + trigger.width / 2 - width / 2;
 	const overhangLeft = EDGE - anchored;
 	const overhangRight = anchored + width - (window.innerWidth - EDGE);
 	const shift = overhangLeft > 0 ? overhangLeft : overhangRight > 0 ? -overhangRight : 0;
@@ -107,46 +91,26 @@ function getPlacement(trigger: RectLike, width: number, height: number, align: A
 		side,
 		left,
 		top,
-		// Ogonek zostaje nad triggerem niezależnie od align i shift.
+		// Ogonek zostaje nad triggerem niezależnie od przesunięcia (shift).
 		tailX: trigger.left + trigger.width / 2 - left,
 	};
 }
 
 /**
  * Preferencja „ogranicz ruch" bez importu motion — picker (trigger, tworzenie
- * czasteczek) czyta media query bezposrednio; hook useReducedMotion z motion
- * zostal w pillo (lazy module).
+ * cząsteczek) czyta media query bezpośrednio; hook useReducedMotion z motion
+ * został w pillo (lazy module).
  */
 function prefersReducedMotion(): boolean {
-	try {
-		return window.matchMedia("(prefers-reduced-motion: reduce)")?.matches ?? false;
-	} catch {
-		return false;
-	}
+	return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 export interface EmojiReactionPickerProps {
-	/** Reakcje w pillu; default = pełna kolejność REACTION_ORDER. */
-	reactions?: readonly ReactionType[];
 	onReact: (type: ReactionType) => void;
 	/** Ostatnia reakcja usera — pokazywana na triggerze. */
 	last?: ReactionType | null;
 	/** Moja aktualna reakcja — zielony ring na tej emoji w rozwiniętym pillu. */
 	active?: ReactionType | null;
-	size?: keyof typeof SIZES;
-	align?: Align;
-	disabled?: boolean;
-	className?: string;
-	/** Tryb kontrolowany — otwarcie sterowane z zewnątrz (np. „Zareaguj" w menu czatu). */
-	open?: boolean;
-	onOpenChange?: (open: boolean) => void;
-	/** Ukryj wbudowany trigger — używane z trybem kontrolowanym (samo otwarcie pilli). */
-	hideTrigger?: boolean;
-	/**
-	 * Kotwica pozycji pilli, gdy trigger nie istnieje (hideTrigger): rect dymka
-	 * wiadomości we współrzędnych viewportu. Bez niej pill nie ma punktu odniesienia.
-	 */
-	anchorRect?: RectLike | null;
 }
 
 /**
@@ -155,32 +119,11 @@ export interface EmojiReactionPickerProps {
  * Escape zamyka i wraca focus na trigger. Wybór emoji zamyka pill.
  */
 export function EmojiReactionPicker({
-	reactions = REACTION_ORDER,
 	onReact,
 	last = null,
 	active = null,
-	size = "md",
-	align = "center",
-	disabled = false,
-	className,
-	open: controlledOpen,
-	onOpenChange,
-	hideTrigger = false,
-	anchorRect = null,
 }: EmojiReactionPickerProps) {
-	const s = SIZES[size];
-
-	// Tryb kontrolowany (open podane) albo wewnętrzny stan — wspólny setter.
-	const isControlled = controlledOpen !== undefined;
-	const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
-	const open = isControlled ? controlledOpen : uncontrolledOpen;
-	const setOpen = useCallback(
-		(next: boolean) => {
-			if (isControlled) onOpenChange?.(next);
-			else setUncontrolledOpen(next);
-		},
-		[isControlled, onOpenChange],
-	);
+	const [open, setOpen] = useState(false);
 
 	const [particles, setParticles] = useState<Particle[]>([]);
 	// Pill (chunk motion) montuje sie przy pierwszym otwarciu i zostaje —
@@ -218,7 +161,7 @@ export function EmojiReactionPicker({
 		setOpen(false);
 		setParticles([]);
 		setCloseWhenSettled(false);
-	}, [stopHold, setOpen]);
+	}, [stopHold]);
 
 	// Wybór emoji: pill chowa się dopiero, gdy ostatnia cząsteczka skończy
 	// lot; bezpiecznik czasowy na wstrzymany rAF (karta w tle) — pill nie wisi.
@@ -238,19 +181,12 @@ export function EmojiReactionPicker({
 	}, [closeWhenSettled, particles.length, close]);
 
 	// Ref callback zamiast efektu — pomiar nie kaskaduje dodatkowego renderu.
-	// Bez wbudowanego triggera (hideTrigger) kotwicą jest przekazany anchorRect.
-	const placeBar = useCallback(
-		(node: HTMLDivElement | null) => {
-			barRef.current = node;
-			const triggerNode = triggerRef.current;
-			const trigger: RectLike | null = triggerNode
-				? triggerNode.getBoundingClientRect()
-				: anchorRect;
-			if (!node || !trigger) return;
-			setPlacement(getPlacement(trigger, node.offsetWidth, node.offsetHeight, align));
-		},
-		[align, anchorRect],
-	);
+	const placeBar = useCallback((node: HTMLDivElement | null) => {
+		barRef.current = node;
+		const trigger = triggerRef.current?.getBoundingClientRect();
+		if (!node || !trigger) return;
+		setPlacement(getPlacement(trigger, node.offsetWidth, node.offsetHeight));
+	}, []);
 
 	useEffect(() => {
 		if (open) setPillMounted(true);
@@ -317,24 +253,17 @@ export function EmojiReactionPicker({
 
 	// Wciśnięcie triggera i przeciągnięcie po pillu — puszczenie nad emoji ją wybiera.
 	const onTriggerPointerDown = useCallback(() => {
-		if (disabled || open) return;
+		if (open) return;
 		setOpen(true);
 		justOpened.current = true;
 
 		const up = (event: globalThis.PointerEvent) => {
 			document.removeEventListener("pointerup", up);
 
-			// Drag-pick: emoji pod kursorem w chwili puszczenia. try/catch —
-			// środowiska bez layoutu (jsdom) rzucają z elementFromPoint.
-			let picked: HTMLElement | null = null;
-			try {
-				picked =
-					(
-						document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null
-					)?.closest<HTMLElement>("[data-emoji]") ?? null;
-			} catch {
-				picked = null;
-			}
+			// Drag-pick: emoji pod kursorem w chwili puszczenia.
+			const picked = document
+				.elementFromPoint(event.clientX, event.clientY)
+				?.closest<HTMLElement>("[data-emoji]");
 			if (picked?.dataset.emoji) {
 				react(picked.dataset.emoji as ReactionType, picked.getBoundingClientRect());
 				closeAfterBurst();
@@ -348,11 +277,11 @@ export function EmojiReactionPicker({
 		};
 
 		document.addEventListener("pointerup", up);
-	}, [disabled, open, react, setOpen, closeAfterBurst]);
+	}, [open, react, closeAfterBurst]);
 
 	const onMenuKeyDown = useCallback(
 		(event: KeyboardEvent<HTMLDivElement>) => {
-			const count = reactions.length;
+			const count = REACTION_ORDER.length;
 			let next = activeIndex;
 
 			if (event.key === "ArrowRight") next = (activeIndex + 1) % count;
@@ -365,7 +294,7 @@ export function EmojiReactionPicker({
 			setActiveIndex(next);
 			itemRefs.current[next]?.focus();
 		},
-		[activeIndex, reactions.length],
+		[activeIndex],
 	);
 
 	const top = placement.side === "top";
@@ -380,7 +309,7 @@ export function EmojiReactionPicker({
 		<div
 			ref={rootRef}
 			data-slot="emoji-reaction-picker"
-			className={cn("relative flex w-fit items-center", className)}
+			className="relative flex w-fit items-center"
 		>
 			<PillLayer>
 				{pillMounted && (
@@ -389,10 +318,9 @@ export function EmojiReactionPicker({
 							open={open}
 							top={top}
 							placement={placement}
-							pillClass={s.pill}
-							emojiSize={s.emoji}
-							burstSize={s.burst}
-							reactions={reactions}
+							pillClass={SIZE.pill}
+							emojiSize={SIZE.emoji}
+							burstSize={SIZE.burst}
 							active={active}
 							activeIndex={activeIndex}
 							particles={particles}
@@ -410,37 +338,34 @@ export function EmojiReactionPicker({
 				)}
 			</PillLayer>
 
-			{!hideTrigger && (
-				<button
-					ref={triggerRef}
-					type="button"
-					aria-haspopup="true"
-					aria-expanded={open}
-					aria-label={triggerLabel}
-					disabled={disabled}
-					onPointerDown={onTriggerPointerDown}
-					onClick={() => {
-						if (justOpened.current) {
-							justOpened.current = false;
-							return;
-						}
-						if (open) close();
-						else if (!disabled) setOpen(true);
-					}}
-					className={cn(
-						"relative z-10 grid place-items-center rounded-full bg-muted text-foreground/60 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-						s.trigger,
-					)}
-				>
-					{open ? (
-						<IconX size={s.icon} strokeWidth={2} aria-hidden="true" />
-					) : last ? (
-						<AppleEmoji name={last} size={Math.round(s.emoji * 0.72)} />
-					) : (
-						<SmilePlusIcon size={s.icon} />
-					)}
-				</button>
-			)}
+			<button
+				ref={triggerRef}
+				type="button"
+				aria-haspopup="true"
+				aria-expanded={open}
+				aria-label={triggerLabel}
+				onPointerDown={onTriggerPointerDown}
+				onClick={() => {
+					if (justOpened.current) {
+						justOpened.current = false;
+						return;
+					}
+					if (open) close();
+					else setOpen(true);
+				}}
+				className={cn(
+					"relative z-10 grid place-items-center rounded-full bg-muted text-foreground/60 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+					SIZE.trigger,
+				)}
+			>
+				{open ? (
+					<IconX size={SIZE.icon} strokeWidth={2} aria-hidden="true" />
+				) : last ? (
+					<AppleEmoji name={last} size={Math.round(SIZE.emoji * 0.72)} />
+				) : (
+					<SmilePlusIcon size={SIZE.icon} />
+				)}
+			</button>
 		</div>
 	);
 }

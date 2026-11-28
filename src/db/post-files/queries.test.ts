@@ -6,7 +6,6 @@ import {
 	deletePostFilesByPost,
 	detachRemovedPostFiles,
 	getPostFile,
-	listPostFiles,
 	listPostFilesByKeys,
 	listPostFilesByPostIds,
 } from "./queries";
@@ -32,6 +31,11 @@ function keys(files: { key: string }[]) {
 	return files.map((entry) => entry.key);
 }
 
+/** Pliki posta odczytane przez batch (post bez plików → pusta lista). */
+async function filesOf(postId: string) {
+	return (await listPostFilesByPostIds([postId])).get(postId) ?? [];
+}
+
 async function seedPostWithFiles() {
 	const { post } = await seedPost();
 	await attachPostFiles(post.id, [
@@ -48,7 +52,7 @@ describe("attachPostFiles", () => {
 
 		await attachPostFiles(post.id, [file(KEY_A, "menu.pdf"), file(KEY_B, "mapa.jpg")]);
 
-		const stored = await listPostFiles(post.id);
+		const stored = await filesOf(post.id);
 		expect(keys(stored)).toEqual([KEY_A, KEY_B]);
 		expect(stored[0]).toMatchObject({
 			key: KEY_A,
@@ -64,15 +68,7 @@ describe("attachPostFiles", () => {
 
 		await attachPostFiles(post.id, []);
 
-		expect(await listPostFiles(post.id)).toEqual([]);
-	});
-});
-
-describe("listPostFiles", () => {
-	it("returns an empty array for a post without files", async () => {
-		const { post } = await seedPost();
-
-		expect(await listPostFiles(post.id)).toEqual([]);
+		expect((await listPostFilesByPostIds([post.id])).has(post.id)).toBe(false);
 	});
 });
 
@@ -96,7 +92,7 @@ describe("getPostFile", () => {
 	it("returns a file only through its own post", async () => {
 		const post = await seedPostWithFiles();
 		const { post: other } = await seedPost();
-		const [stored] = await listPostFiles(post.id);
+		const [stored] = await filesOf(post.id);
 		const fileId = stored?.id ?? "f-missing";
 
 		expect(await getPostFile(post.id, fileId)).toMatchObject({
@@ -129,8 +125,8 @@ describe("detachRemovedPostFiles", () => {
 		const removed = await detachRemovedPostFiles(post.id, [KEY_B]);
 
 		expect(removed.sort()).toEqual([KEY_A, KEY_C]);
-		expect(keys(await listPostFiles(post.id))).toEqual([KEY_B]);
-		expect(keys(await listPostFiles(other.id))).toEqual([KEY_D]);
+		expect(keys(await filesOf(post.id))).toEqual([KEY_B]);
+		expect(keys(await filesOf(other.id))).toEqual([KEY_D]);
 	});
 
 	it("removes every file of the post when nothing is kept", async () => {
@@ -139,7 +135,7 @@ describe("detachRemovedPostFiles", () => {
 		const removed = await detachRemovedPostFiles(post.id, []);
 
 		expect(removed.sort()).toEqual([KEY_A, KEY_B, KEY_C]);
-		expect(await listPostFiles(post.id)).toEqual([]);
+		expect(await filesOf(post.id)).toEqual([]);
 	});
 });
 
@@ -152,7 +148,7 @@ describe("deletePostFilesByPost", () => {
 		const removed = await deletePostFilesByPost(post.id);
 
 		expect(removed.sort()).toEqual([KEY_A, KEY_B, KEY_C]);
-		expect(await listPostFiles(post.id)).toEqual([]);
-		expect(keys(await listPostFiles(other.id))).toEqual([KEY_D]);
+		expect(await filesOf(post.id)).toEqual([]);
+		expect(keys(await filesOf(other.id))).toEqual([KEY_D]);
 	});
 });

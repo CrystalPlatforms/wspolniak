@@ -16,3 +16,15 @@ export class AppError extends Error {
 		this.name = "AppError";
 	}
 }
+
+/**
+ * Wynik operacji narusza założenie kodu (np. INSERT … RETURNING bez wiersza).
+ * Nie jest to błąd użytkownika: propaguje do globalnego handlera, który loguje
+ * przyczynę i odpowiada ogólnym 500 — szczegóły nie trafiają do klienta.
+ */
+export class UnexpectedResultError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "UnexpectedResultError";
+	}
+}

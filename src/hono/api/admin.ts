@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { magicLinkPath } from "@/db/identity/magic-link";
 import {
 	createMember,
+	createMemberSchema,
 	listActiveMembers,
+	magicLinkPath,
 	regenerateMemberToken,
 	softDeleteMember,
 	updateMemberName,
-} from "@/db/identity/queries";
-import { createMemberSchema, updateMemberNameSchema } from "@/db/identity/schema";
+	updateMemberNameSchema,
+} from "@/db/identity";
 import {
 	getMaintenanceConfig,
 	getShareCode,
+	maintenanceUpdateSchema,
 	setShareCode,
+	shareCodeSchema,
 	updateMaintenance,
-} from "@/db/instance/queries";
-import { maintenanceUpdateSchema, shareCodeSchema } from "@/db/instance/schema";
+} from "@/db/instance";
 import { getStatsSummary } from "@/db/stats";
 import { createAuthedApi, getOrigin } from "@/hono/factory";
 import { parseJson } from "@/hono/http";

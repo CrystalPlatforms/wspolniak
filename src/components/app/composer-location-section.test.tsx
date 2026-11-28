@@ -2,9 +2,9 @@
 // Założenia kontraktu ComposerLocationDialog (#242, reviza usera: dialog zamiast sekcji):
 // - Leaflet to granica systemowa — mockujemy moduł, test steruje pinezką przez
 //   przechwycony onChange pickera (wzorzec dialogu sekcji kompozytora);
-// - bez pinezki "Zapisz lokalizację" jest zablokowany;
-// - pinezka + etykieta -> onSave({lat, lng, label}); etykieta pusta -> bez klucza
-//   (etykieta zawsze w szkicy, payload buduje onSave/resolve);
+// - bez pinezki "Zapisz lokalizację" jest zablokowany — także po wpisaniu nazwy
+//   (nazwa nie fabrykuje pinezki 0,0);
+// - pinezka + nazwa -> onSave({lat, lng, label}); nazwa jest wymagana;
 // - "Anuluj" domyka bez zapisu; etykieta ma twardy limit 200 znaków.
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -40,6 +40,7 @@ import {
 	ComposerLocationDialog,
 	type LocationDraft,
 	locationDraftError,
+	resolveLocationDraft,
 } from "./composer-location-section";
 
 afterEach(() => {
@@ -96,6 +97,29 @@ describe("ComposerLocationDialog", () => {
 		expect(onSave).not.toHaveBeenCalled();
 	});
 
+	it("wpisanie nazwy bez pinezki nie odblokowuje zapisu (brak pinezki 0,0)", async () => {
+		const user = userEvent.setup();
+		renderOpen();
+
+		await user.type(await screen.findByLabelText(/nazwa/i), "Domek babci");
+
+		expect(
+			(screen.getByRole("button", { name: /zapisz lokalizację/i }) as HTMLButtonElement).disabled,
+		).toBe(true);
+	});
+
+	it("zapis bez nazwy → komunikat z jedynej reguły, dialog zostaje otwarty", async () => {
+		const user = userEvent.setup();
+		const { onSave } = renderOpen();
+		await placePin();
+		await user.click(screen.getByRole("button", { name: /zapisz lokalizację/i }));
+
+		expect(await screen.findByRole("alert").then((el) => el.textContent)).toBe(
+			"Podaj nazwę miejsca",
+		);
+		expect(onSave).not.toHaveBeenCalled();
+	});
+
 	it("etykieta ma twardy limit 200 znaków", async () => {
 		renderOpen();
 		const label = (await screen.findByLabelText(/nazwa/i)) as HTMLInputElement;
@@ -114,6 +138,36 @@ describe("locationDraftError", () => {
 
 	it("komunikat dla etykiety >200 znaków", () => {
 		expect(locationDraftError({ lat: 50, lng: 20, label: "x".repeat(201) })).toMatch(/200/i);
+	});
+
+	it("(0, 0) to brak pinezki — komunikat każe wskazać miejsce albo usunąć lokalizację", () => {
+		expect(locationDraftError({ lat: 0, lng: 0, label: "Gdzieś" })).toBe(
+			"Wskaż miejsce na mapie albo usuń lokalizację z posta",
+		);
+	});
+
+	it("poprawne współrzędne bez nazwy → nazwa jest wymagana", () => {
+		expect(locationDraftError({ lat: 50, lng: 20, label: "   " })).toBe("Podaj nazwę miejsca");
+	});
+});
+
+describe("resolveLocationDraft", () => {
+	it("bez szkicu brak lokalizacji i brak błędu", () => {
+		expect(resolveLocationDraft(null)).toEqual({ location: null, error: null });
+	});
+
+	it("poprawny szkic → payload z obciętą nazwą", () => {
+		expect(resolveLocationDraft({ lat: 50, lng: 20, label: "  Domek  " })).toEqual({
+			location: { lat: 50, lng: 20, label: "Domek" },
+			error: null,
+		});
+	});
+
+	it("niepoprawny szkic → komunikat zamiast lokalizacji", () => {
+		expect(resolveLocationDraft({ lat: 0, lng: 0, label: "Domek" })).toEqual({
+			location: null,
+			error: "Wskaż miejsce na mapie albo usuń lokalizację z posta",
+		});
 	});
 });
 

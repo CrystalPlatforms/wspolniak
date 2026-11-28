@@ -11,11 +11,8 @@ export const instanceConfig = pgTable("instance_config", {
 	maintenanceMessage: text("maintenance_message"),
 	maintenanceSubtitle: text("maintenance_subtitle"),
 	maintenanceIcon: text("maintenance_icon"),
-	// MARTWE (11.2026): kolumny flag instancji usunięte razem z systemem On/Off
-	// (#245 reviza) — wszystkie funkcje są zawsze włączone. ai_enabled to
-	// kolejna martwa kolumna po AL (PRD #178).
-	// YouTube connection (Wspólniak Wideo). refresh token is an encrypted blob;
-	// decryption lives in the `youtube` module, never in this domain.
+	// Połączenie YouTube (Wspólniak Wideo). Refresh token to zaszyfrowany blob —
+	// deszyfrowanie żyje w `core/youtube`, nigdy w tej domenie.
 	youtubeChannelId: text("youtube_channel_id"),
 	youtubeChannelTitle: text("youtube_channel_title"),
 	youtubeRefreshToken: text("youtube_refresh_token"),

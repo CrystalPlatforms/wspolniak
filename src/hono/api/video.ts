@@ -5,7 +5,6 @@ import {
 	buildAuthorizationUrl,
 	type ChunkRange,
 	createState,
-	deleteYoutubeVideoInBackground,
 	encryptRefreshToken,
 	exchangeCodeForTokens,
 	fetchOwnChannel,
@@ -24,7 +23,6 @@ import {
 	logUploadEvent,
 	MAX_VIDEO_BYTES,
 	startUploadSchema,
-	youtubeDeleteSchema,
 } from "@/db/video-uploads";
 import { createAuthedApi, getOrigin } from "@/hono/factory";
 import { parseJson } from "@/hono/http";
@@ -167,17 +165,6 @@ videoEndpoint.post("/confirm", async (c) => {
 	return c.json({
 		data: { youtubeVideoId: data.youtubeVideoId, thumbnailUrl: data.thumbnailUrl },
 	});
-});
-
-// POST /api/video/yt-delete — JEDNA serwerowa zdolność usuwania klipu z YouTube
-// (Video v2 F3 #197, us stories 13–15). Fire-and-forget: 202 wraca natychmiast,
-// błąd YouTube (quota/sieć/brak połączenia) jest TYLKO logowany — nigdy nie
-// wywraca akcji użytkownika; ewentualne resztki pozostają unlisted i niewidoczne.
-videoEndpoint.post("/yt-delete", async (c) => {
-	const data = await parseJson(c, youtubeDeleteSchema);
-
-	deleteYoutubeVideoInBackground(c.executionCtx, c.env, data.youtubeVideoId);
-	return c.json({ data: { ok: true } }, 202);
 });
 
 export default videoEndpoint;

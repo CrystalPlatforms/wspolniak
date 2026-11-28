@@ -263,6 +263,7 @@ code {
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-poll-result-bar: var(--poll-result-bar);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -375,6 +376,30 @@ code {
   }
 }
 
+/* Szkielety ładowania (ekrany, karty, lightbox): bloki z delikatnym shimmerem
+   na zmiennych motywu. Reduced-motion: bez animacji — zgodnie z dostępnością loadera (#138). */
+.skeleton {
+  background: linear-gradient(
+    100deg,
+    var(--muted) 45%,
+    var(--accent) 50%,
+    var(--muted) 55%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.6s linear infinite;
+}
+
+@keyframes skeleton-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* „Pop" ikony zakładki po przełączeniu stanu (#125) — klasę dokleja BookmarkButton. */
+.bookmark-pop {
+  animation: bookmark-pop 300ms ease-in-out;
+}
+
 @keyframes publish-indeterminate {
   0% {
     transform: scaleX(0);
@@ -413,6 +438,8 @@ code {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .skeleton,
+  .bookmark-pop,
   .boot-reveal-up,
   .boot-reveal-side {
     animation: none;

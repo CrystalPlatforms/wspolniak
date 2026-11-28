@@ -5,13 +5,11 @@ import {
 	deletePostFilesByPost,
 	detachRemovedPostFiles,
 	listPostFilesByKeys,
-} from "@/db/post-files/queries";
-import {
 	MAX_POST_FILE_BYTES,
 	MAX_POST_FILE_MB,
 	MAX_POST_FILE_NAME_LENGTH,
 	type PostFileMeta,
-} from "@/db/post-files/schema";
+} from "@/db/post-files";
 
 /**
  * Storage załączników postów (#243) nad R2: bajty idą do bucketa POST_FILES pod

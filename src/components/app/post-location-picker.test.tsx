@@ -6,34 +6,44 @@
 //   klik ją PRZESUWA przez setLatLng);
 // - "Moja pozycja": zgoda → pinezka na pozycji GPS; ODMOWA → komunikat
 //   role=alert, po czym ręczne pinowanie NADAL działa (brak error-wall);
-// - mapa montuje się RAZ (pinezka startowa z value czytana przy init);
-//   onChange czytany przez ref, więc rerender rodzica nie remontuje mapy.
+// - mapa montuje się RAZ; pinezka = odbicie `value` (edycja startuje z pinezką,
+//   wyczyszczenie value przez rodzica ją zdejmuje), onChange czytany przez ref.
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 
-const { mapInstance, markerInstance, tileLayerInstance } = vi.hoisted(() => {
+const { leafletMock, mapInstance, markerInstance } = vi.hoisted(() => {
 	const map = {
 		setView: vi.fn(() => map),
 		on: vi.fn(),
 		remove: vi.fn(),
+		removeLayer: vi.fn(),
 		attributionControl: { setPrefix: vi.fn() },
+	};
+	// Pozycja pinezki: L.marker(latlng) i setLatLng zapisują, getLatLng oddaje — jak prawdziwy L.Marker.
+	let position = { lat: 0, lng: 0 };
+	const setPosition = (latlng: [number, number]) => {
+		position = { lat: latlng[0] ?? 0, lng: latlng[1] ?? 0 };
 	};
 	const marker = {
 		addTo: vi.fn(() => marker),
-		setLatLng: vi.fn(),
+		setLatLng: vi.fn(setPosition),
+		getLatLng: vi.fn(() => position),
 	};
 	const tileLayer = { addTo: vi.fn(() => tileLayer) };
-	return { mapInstance: map, markerInstance: marker, tileLayerInstance: tileLayer };
+	const leafletMock = {
+		map: vi.fn(() => map),
+		tileLayer: vi.fn(() => tileLayer),
+		marker: vi.fn((latlng: [number, number]) => {
+			setPosition(latlng);
+			return marker;
+		}),
+		divIcon: vi.fn(() => ({})),
+	};
+	return { leafletMock, mapInstance: map, markerInstance: marker };
 });
 
-vi.mock("leaflet", () => ({
-	default: {
-		map: vi.fn(() => mapInstance),
-		tileLayer: vi.fn(() => tileLayerInstance),
-		marker: vi.fn(() => markerInstance),
-		divIcon: vi.fn(() => ({})),
-	},
-}));
+vi.mock("leaflet", () => ({ default: leafletMock }));
 
 import PostLocationPicker from "./post-location-picker";
 
@@ -56,8 +66,9 @@ describe("PostLocationPicker", () => {
 		const onChange = vi.fn();
 		render(<PostLocationPicker value={null} onChange={onChange} />);
 
-		const handler = mapClickHandler();
-		handler({ latlng: { lat: 50.06, lng: 19.94 } });
+		act(() => {
+			mapClickHandler()({ latlng: { lat: 50.06, lng: 19.94 } });
+		});
 
 		expect(onChange).toHaveBeenCalledWith({ lat: 50.06, lng: 19.94 });
 	});
@@ -66,10 +77,12 @@ describe("PostLocationPicker", () => {
 		const onChange = vi.fn();
 		render(<PostLocationPicker value={null} onChange={onChange} />);
 
-		const handler = mapClickHandler();
-		handler({ latlng: { lat: 50.06, lng: 19.94 } });
-		handler({ latlng: { lat: 51.0, lng: 20.0 } });
+		act(() => {
+			mapClickHandler()({ latlng: { lat: 50.06, lng: 19.94 } });
+			mapClickHandler()({ latlng: { lat: 51.0, lng: 20.0 } });
+		});
 
+		expect(markerInstance.addTo).toHaveBeenCalledTimes(1);
 		expect(markerInstance.setLatLng).toHaveBeenCalledWith([51.0, 20.0]);
 	});
 
@@ -123,7 +136,6 @@ describe("PostLocationPicker", () => {
 	});
 
 	it("pokazuje współrzędne pinezki po ustawieniu (przez stan rodzica)", () => {
-		const { useState } = require("react") as typeof import("react");
 		function Parent() {
 			const [value, setValue] = useState<{ lat: number; lng: number } | null>(null);
 			return <PostLocationPicker value={value} onChange={setValue} />;
@@ -135,5 +147,36 @@ describe("PostLocationPicker", () => {
 		});
 
 		expect(screen.getByText("50.12345, 19.98765")).toBeDefined();
+	});
+
+	it("wyczyszczenie value przez rodzica zdejmuje pinezkę, a nowa value stawia ją z powrotem", () => {
+		const { rerender } = render(
+			<PostLocationPicker value={{ lat: 52.0, lng: 19.0 }} onChange={vi.fn()} />,
+		);
+		expect(markerInstance.addTo).toHaveBeenCalledTimes(1);
+
+		rerender(<PostLocationPicker value={null} onChange={vi.fn()} />);
+		expect(mapInstance.removeLayer).toHaveBeenCalledWith(markerInstance);
+
+		rerender(<PostLocationPicker value={{ lat: 50.0, lng: 20.0 }} onChange={vi.fn()} />);
+		expect(markerInstance.addTo).toHaveBeenCalledTimes(2);
+		expect(screen.getByText("50.00000, 20.00000")).toBeDefined();
+	});
+
+	it("zmiana value przesuwa pinezkę; ten sam punkt w nowym obiekcie nie rusza mapy", () => {
+		const { rerender } = render(
+			<PostLocationPicker value={{ lat: 52.0, lng: 19.0 }} onChange={vi.fn()} />,
+		);
+		markerInstance.setLatLng.mockClear();
+		markerInstance.addTo.mockClear();
+
+		// Rodzic tworzy nowy obiekt value przy każdym renderze (np. wpisywanie etykiety).
+		rerender(<PostLocationPicker value={{ lat: 52.0, lng: 19.0 }} onChange={vi.fn()} />);
+		expect(markerInstance.setLatLng).not.toHaveBeenCalled();
+		expect(markerInstance.addTo).not.toHaveBeenCalled();
+
+		rerender(<PostLocationPicker value={{ lat: 52.5, lng: 19.5 }} onChange={vi.fn()} />);
+		expect(markerInstance.setLatLng).toHaveBeenCalledWith([52.5, 19.5]);
+		expect(markerInstance.addTo).not.toHaveBeenCalled();
 	});
 });

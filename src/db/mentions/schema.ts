@@ -13,3 +13,7 @@ export const mentionSchema = z.object({
 });
 
 export type Mention = z.infer<typeof mentionSchema>;
+
+/** Maksymalna liczba wspomnień w jednym opisie/komentarzu. */
+export const MAX_MENTIONS = 20;
+export const MAX_MENTIONS_MESSAGE = "Zbyt wiele wspomnień";

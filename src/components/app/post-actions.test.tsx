@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { vi } from "vitest";
 
 // PostActions calls useNavigate (TanStack Router); stub it so we can render without a RouterProvider.
 vi.mock("@tanstack/react-router", async (importOriginal) => {
@@ -39,9 +38,7 @@ async function openMenu(user: ReturnType<typeof userEvent.setup>) {
 describe("PostActions pin menu", () => {
 	it("shows 'Przypnij post' for admin", async () => {
 		const user = userEvent.setup();
-		render(<PostActions postId="post-1" description={null} isAdmin pinned={false} />, {
-			wrapper: createWrapper(),
-		});
+		render(<PostActions postId="post-1" canPin pinned={false} />, { wrapper: createWrapper() });
 		await openMenu(user);
 
 		expect(screen.getByText("Przypnij post")).toBeDefined();
@@ -49,7 +46,7 @@ describe("PostActions pin menu", () => {
 
 	it("does not show pin action for non-admin", async () => {
 		const user = userEvent.setup();
-		render(<PostActions postId="post-1" description={null} isAdmin={false} pinned={false} />, {
+		render(<PostActions postId="post-1" canPin={false} pinned={false} />, {
 			wrapper: createWrapper(),
 		});
 		await openMenu(user);
@@ -60,9 +57,7 @@ describe("PostActions pin menu", () => {
 
 	it("shows 'Odepnij post' when already pinned", async () => {
 		const user = userEvent.setup();
-		render(<PostActions postId="post-1" description={null} isAdmin pinned={true} />, {
-			wrapper: createWrapper(),
-		});
+		render(<PostActions postId="post-1" canPin pinned={true} />, { wrapper: createWrapper() });
 		await openMenu(user);
 
 		expect(screen.getByText("Odepnij post")).toBeDefined();

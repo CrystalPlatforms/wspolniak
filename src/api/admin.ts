@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { ApiError, api, apiErrorMessage } from "@/api/client";
 import type { User } from "@/db/identity";
-import type {
-	MaintenanceConfig,
-	MaintenanceUpdate,
-	YoutubeConnection,
-} from "@/db/instance/queries";
+import type { MaintenanceConfig, MaintenanceUpdate, YoutubeConnection } from "@/db/instance";
 
 export const adminKeys = {
 	members: ["admin", "members"] as const,

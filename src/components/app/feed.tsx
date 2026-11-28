@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { IconRotate2 } from "@tabler/icons-react";
-import { PostCard, type PostCardPost } from "@/components/app/post-card";
+import type { PostData } from "@/api/posts";
+import { PostCard } from "@/components/app/post-card";
 import { PENDING_SKELETONS, PostCardSkeleton } from "@/components/app/post-card-skeleton";
 import { Loader } from "@/components/ui/loader";
+import type { Role } from "@/db/identity/table";
 
 interface FeedProps {
-	posts: PostCardPost[];
+	posts: PostData[];
 	imageAccountHash: string;
 	currentUserId: string;
-	currentUserRole: string;
+	currentUserRole: Role;
 	hasNextPage?: boolean;
 	isFetchingNextPage?: boolean;
 	onLoadMore?: () => void;

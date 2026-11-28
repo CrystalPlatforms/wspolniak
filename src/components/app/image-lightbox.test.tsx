@@ -479,8 +479,8 @@ describe("ImageLightbox", () => {
 	});
 });
 
-// #171: „Dodaj do albumu" w lightboxie — włącza go PostView (canAddToAlbum +
-// cfImageId na obrazie); lightbox albumu i feedu (bez props) nie pożycza.
+// #171: „Dodaj do albumu" w lightboxie pokazuje się przy obrazach z `cfImageId`
+// (tak buduje listę PostView); lightbox feedu i albumu (bez cfImageId) nie pożycza.
 // Overlay idzie przez portal do body (naprawa: komentarze przebijaly lightbox).
 describe("ImageLightbox — Dodaj do albumu (#171)", () => {
 	const postImages = [
@@ -488,32 +488,105 @@ describe("ImageLightbox — Dodaj do albumu (#171)", () => {
 		{ id: "img-2", src: "https://example.com/2.jpg", alt: "Zdjęcie 2" },
 	];
 
-	function renderLightbox(images: typeof postImages, props?: { canAddToAlbum?: boolean }) {
+	function renderLightbox(images: typeof postImages) {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		return render(
 			<QueryClientProvider client={queryClient}>
-				<ImageLightbox images={images} open={true} onClose={() => {}} {...props} />
+				<ImageLightbox images={images} open={true} onClose={() => {}} />
 			</QueryClientProvider>,
 		);
 	}
 
-	it("renders the add-to-album button next to download when enabled", () => {
-		renderLightbox(postImages, { canAddToAlbum: true });
+	it("renders the add-to-album button next to download for an image with cfImageId", () => {
+		renderLightbox(postImages);
 
 		expect(screen.getByRole("button", { name: "Dodaj zdjęcie do albumu" })).not.toBeNull();
 		expect(screen.getByRole("button", { name: "Pobierz zdjęcie" })).not.toBeNull();
 	});
 
-	it("hides the button when canAddToAlbum is off (album/feed lightbox)", () => {
-		renderLightbox(postImages);
+	it("hides the button for images without a cfImageId (feed/album lightbox)", () => {
+		renderLightbox([{ id: "img-2", src: "https://example.com/2.jpg", alt: "Zdjęcie 2" }]);
 
 		expect(screen.queryByRole("button", { name: "Dodaj zdjęcie do albumu" })).toBeNull();
 	});
+});
 
-	it("hides the button for images without a cfImageId", () => {
-		const noRef = [{ id: "img-2", src: "https://example.com/2.jpg", alt: "Zdjęcie 2" }];
-		renderLightbox(noRef, { canAddToAlbum: true });
+describe("ImageLightbox — pobieranie", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
 
-		expect(screen.queryByRole("button", { name: "Dodaj zdjęcie do albumu" })).toBeNull();
+	it("zapisuje pobrany wariant public pod nazwą wspolniak-<id zdjęcia>.jpg", async () => {
+		const fetchMock = vi.fn().mockResolvedValue({
+			ok: true,
+			blob: async () => new Blob(["bytes"], { type: "image/jpeg" }),
+			headers: { get: () => null },
+			body: null,
+		});
+		vi.stubGlobal("fetch", fetchMock);
+		vi.stubGlobal("URL", {
+			...URL,
+			createObjectURL: vi.fn().mockReturnValue("blob:fake"),
+			revokeObjectURL: vi.fn(),
+		});
+		const downloads: string[] = [];
+		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+			this: HTMLAnchorElement,
+		) {
+			downloads.push(this.download);
+		});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={queryClient}>
+				<ImageLightbox images={images} open={true} onClose={() => {}} />
+			</QueryClientProvider>,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "Pobierz zdjęcie" }));
+
+		await waitFor(() => expect(downloads).toEqual(["wspolniak-img-1.jpg"]));
+		expect(fetchMock).toHaveBeenCalledWith("https://example.com/1.jpg");
+	});
+});
+
+describe("ImageLightbox — zamykanie", () => {
+	it("odmontowanie w trakcie fade-out odwołuje zaplanowane onClose", async () => {
+		vi.useFakeTimers();
+		try {
+			const onClose = vi.fn();
+			const { unmount } = render(<ImageLightbox images={images} open={true} onClose={onClose} />);
+
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(onClose).not.toHaveBeenCalled();
+			expect(vi.getTimerCount()).toBe(1);
+
+			unmount();
+			expect(vi.getTimerCount()).toBe(0);
+
+			await vi.advanceTimersByTimeAsync(200);
+			expect(onClose).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("otwarcie innego kadru w trakcie fade-out nie zamyka lightboxa", async () => {
+		vi.useFakeTimers();
+		try {
+			const onClose = vi.fn();
+			const { rerender } = render(
+				<ImageLightbox images={images} initialIndex={0} open={true} onClose={onClose} />,
+			);
+
+			fireEvent.keyDown(document, { key: "Escape" });
+			rerender(<ImageLightbox images={images} initialIndex={1} open={true} onClose={onClose} />);
+			await vi.advanceTimersByTimeAsync(200);
+
+			expect(onClose).not.toHaveBeenCalled();
+			expect(screen.getByRole("img").getAttribute("src")).toBe("https://example.com/2.jpg");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

@@ -7,7 +7,7 @@ import {
 	deleteBookmark,
 	listBookmarksForUser,
 } from "@/db/bookmarks";
-import { getPostById, listPostsByIds } from "@/db/posts/queries";
+import { getPostById, listPostsByIds } from "@/db/posts";
 import { createAuthedApi } from "@/hono/factory";
 import { orNotFound, parseJson } from "@/hono/http";
 

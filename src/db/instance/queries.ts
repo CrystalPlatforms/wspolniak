@@ -1,23 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import type { InferInsertModel, InferSelectModel } from "drizzle-orm";
 import { eq } from "drizzle-orm";
+import { firstRow, requireRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
 import { DEFAULT_MAINTENANCE_CONFIG } from "./defaults";
 import type { MaintenanceUpdate } from "./schema";
 import { instanceConfig } from "./table";
 
-export type { MaintenanceUpdate } from "./schema";
+type InstanceConfig = InferSelectModel<typeof instanceConfig>;
+
+/** Jedyny wiersz konfiguracji instancji — null, dopóki setup nie został ukończony. */
+async function getInstanceConfig(): Promise<InstanceConfig | null> {
+	return firstRow(await getDb().select().from(instanceConfig).limit(1));
+}
+
+/** Zapis jedynego wiersza konfiguracji; jego brak to niezainicjowana instancja, nie „nie znaleziono". */
+async function updateInstanceConfig(set: Partial<InferInsertModel<typeof instanceConfig>>) {
+	const rows = await getDb().update(instanceConfig).set(set).returning({ id: instanceConfig.id });
+
+	requireRow(rows, "instance_config");
+}
 
 export async function getShareCode(): Promise<string | null> {
-	const rows = await getDb()
-		.select({ shareCode: instanceConfig.shareCode })
-		.from(instanceConfig)
-		.limit(1);
-	return rows[0]?.shareCode ?? null;
+	return (await getInstanceConfig())?.shareCode ?? null;
 }
 
 export async function setShareCode(code: string): Promise<void> {
-	const id = await getInstanceConfigId();
-	await getDb().update(instanceConfig).set({ shareCode: code }).where(eq(instanceConfig.id, id));
+	await updateInstanceConfig({ shareCode: code });
 }
 
 export async function isSetupCompleted(): Promise<boolean> {
@@ -29,14 +38,12 @@ export async function isSetupCompleted(): Promise<boolean> {
 }
 
 export async function completeSetup(familyName: string) {
-	const id = crypto.randomUUID();
 	const rows = await getDb()
 		.insert(instanceConfig)
-		.values({ id, familyName, setupCompleted: true })
+		.values({ id: crypto.randomUUID(), familyName, setupCompleted: true })
 		.returning();
-	const row = rows[0];
-	if (!row) throw new Error("completeSetup: insert returned no rows");
-	return row;
+
+	return requireRow(rows, "completeSetup");
 }
 
 export interface MaintenanceConfig {
@@ -57,46 +64,33 @@ export async function getMaintenanceConfig(): Promise<MaintenanceConfig> {
 	if (maintenanceCache && maintenanceCache.expiresAt > Date.now()) {
 		return maintenanceCache.data;
 	}
-	const rows = await getDb()
-		.select({
-			maintenanceMode: instanceConfig.maintenanceMode,
-			maintenanceMessage: instanceConfig.maintenanceMessage,
-			maintenanceSubtitle: instanceConfig.maintenanceSubtitle,
-			maintenanceIcon: instanceConfig.maintenanceIcon,
-		})
-		.from(instanceConfig)
-		.limit(1);
-	const row = rows[0];
-	const config: MaintenanceConfig = {
-		enabled: row?.maintenanceMode ?? DEFAULT_MAINTENANCE_CONFIG.enabled,
-		message: row?.maintenanceMessage ?? DEFAULT_MAINTENANCE_CONFIG.message,
-		subtitle: row?.maintenanceSubtitle ?? DEFAULT_MAINTENANCE_CONFIG.subtitle,
-		icon: row?.maintenanceIcon ?? DEFAULT_MAINTENANCE_CONFIG.icon,
+	const config = await getInstanceConfig();
+	const result: MaintenanceConfig = {
+		enabled: config?.maintenanceMode ?? DEFAULT_MAINTENANCE_CONFIG.enabled,
+		message: config?.maintenanceMessage ?? DEFAULT_MAINTENANCE_CONFIG.message,
+		subtitle: config?.maintenanceSubtitle ?? DEFAULT_MAINTENANCE_CONFIG.subtitle,
+		icon: config?.maintenanceIcon ?? DEFAULT_MAINTENANCE_CONFIG.icon,
 	};
-	maintenanceCache = { data: config, expiresAt: Date.now() + MAINTENANCE_CACHE_TTL_MS };
-	return config;
+	maintenanceCache = { data: result, expiresAt: Date.now() + MAINTENANCE_CACHE_TTL_MS };
+	return result;
 }
 
 export async function updateMaintenance(input: MaintenanceUpdate): Promise<void> {
-	const rows = await getDb().select({ id: instanceConfig.id }).from(instanceConfig).limit(1);
-	const row = rows[0];
-	if (!row) throw new Error("updateMaintenance: no instance_config row");
-
-	const set: Record<string, unknown> = {};
+	const set: Partial<InferInsertModel<typeof instanceConfig>> = {};
 	if (input.enabled !== undefined) set.maintenanceMode = input.enabled;
 	if (input.message !== undefined) set.maintenanceMessage = input.message;
 	if (input.subtitle !== undefined) set.maintenanceSubtitle = input.subtitle;
 	if (input.icon !== undefined) set.maintenanceIcon = input.icon;
 
 	if (Object.keys(set).length > 0) {
-		await getDb().update(instanceConfig).set(set).where(eq(instanceConfig.id, row.id));
+		await updateInstanceConfig(set);
 	}
 	invalidateMaintenanceCache();
 }
 
-// --- YouTube connection (Wspólniak Wideo) ---------------------------------
-// Storage only. The refresh token is stored as an opaque encrypted blob and
-// never selected by these functions — only the `youtube` module decrypts it.
+// --- YouTube connection ------------------------------------------------------
+// Samo przechowywanie: refresh token leży tu jako zaszyfrowany blob, a deszyfrowanie
+// żyje wyłącznie w `core/youtube`.
 
 export interface YoutubeConnection {
 	connected: boolean;
@@ -106,90 +100,55 @@ export interface YoutubeConnection {
 	connectedBy: string | null;
 }
 
-export interface YoutubeConnectionInput {
+interface YoutubeConnectionInput {
 	channelId: string;
 	channelTitle: string;
 	encryptedRefreshToken: string;
 	connectedBy: string;
 }
 
-async function getInstanceConfigId(): Promise<string> {
-	const rows = await getDb().select({ id: instanceConfig.id }).from(instanceConfig).limit(1);
-	const row = rows[0];
-	if (!row) throw new Error("getInstanceConfigId: no instance_config row");
-	return row.id;
-}
-
 export async function getYoutubeConnection(): Promise<YoutubeConnection> {
-	const rows = await getDb()
-		.select({
-			channelId: instanceConfig.youtubeChannelId,
-			channelTitle: instanceConfig.youtubeChannelTitle,
-			connectedAt: instanceConfig.youtubeConnectedAt,
-			connectedBy: instanceConfig.youtubeConnectedBy,
-		})
-		.from(instanceConfig)
-		.limit(1);
-	const row = rows[0];
+	const config = await getInstanceConfig();
 	return {
-		connected: Boolean(row?.channelId),
-		channelId: row?.channelId ?? null,
-		channelTitle: row?.channelTitle ?? null,
-		connectedAt: row?.connectedAt ?? null,
-		connectedBy: row?.connectedBy ?? null,
+		connected: Boolean(config?.youtubeChannelId),
+		channelId: config?.youtubeChannelId ?? null,
+		channelTitle: config?.youtubeChannelTitle ?? null,
+		connectedAt: config?.youtubeConnectedAt ?? null,
+		connectedBy: config?.youtubeConnectedBy ?? null,
 	};
 }
 
-export interface YoutubeRefreshTokenRow {
+interface YoutubeRefreshTokenRow {
 	encryptedRefreshToken: string;
 	channelId: string;
 }
 
-/**
- * Zwraca zaszyfrowany refresh token + channelId (do rozszyfrowania przez moduł
- * `youtube` przy uploadzie). `null`, gdy instancja nie ma połączenia z YouTube.
- * Token NIE jest tu odszyfrowywany — deszyfracja żyje tylko w `core/youtube`.
- */
+/** Zaszyfrowany refresh token + channelId do rozszyfrowania w `core/youtube`; null = brak połączenia. */
 export async function getYoutubeRefreshToken(): Promise<YoutubeRefreshTokenRow | null> {
-	const rows = await getDb()
-		.select({
-			encryptedRefreshToken: instanceConfig.youtubeRefreshToken,
-			channelId: instanceConfig.youtubeChannelId,
-		})
-		.from(instanceConfig)
-		.limit(1);
-	const row = rows[0];
-	if (!row?.encryptedRefreshToken || !row?.channelId) return null;
+	const config = await getInstanceConfig();
+	if (!config?.youtubeRefreshToken || !config.youtubeChannelId) return null;
 	return {
-		encryptedRefreshToken: row.encryptedRefreshToken,
-		channelId: row.channelId,
+		encryptedRefreshToken: config.youtubeRefreshToken,
+		channelId: config.youtubeChannelId,
 	};
 }
 
 export async function setYoutubeConnection(input: YoutubeConnectionInput): Promise<void> {
-	const id = await getInstanceConfigId();
-	await getDb()
-		.update(instanceConfig)
-		.set({
-			youtubeChannelId: input.channelId,
-			youtubeChannelTitle: input.channelTitle,
-			youtubeRefreshToken: input.encryptedRefreshToken,
-			youtubeConnectedAt: new Date(),
-			youtubeConnectedBy: input.connectedBy,
-		})
-		.where(eq(instanceConfig.id, id));
+	await updateInstanceConfig({
+		youtubeChannelId: input.channelId,
+		youtubeChannelTitle: input.channelTitle,
+		youtubeRefreshToken: input.encryptedRefreshToken,
+		youtubeConnectedAt: new Date(),
+		youtubeConnectedBy: input.connectedBy,
+	});
 }
 
 export async function clearYoutubeConnection(): Promise<void> {
-	const id = await getInstanceConfigId();
-	await getDb()
-		.update(instanceConfig)
-		.set({
-			youtubeChannelId: null,
-			youtubeChannelTitle: null,
-			youtubeRefreshToken: null,
-			youtubeConnectedAt: null,
-			youtubeConnectedBy: null,
-		})
-		.where(eq(instanceConfig.id, id));
+	await updateInstanceConfig({
+		youtubeChannelId: null,
+		youtubeChannelTitle: null,
+		youtubeRefreshToken: null,
+		youtubeConnectedAt: null,
+		youtubeConnectedBy: null,
+	});
 }

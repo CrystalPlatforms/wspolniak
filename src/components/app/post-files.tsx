@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import { fetchPostFile } from "@/api/post-files";
 import { AttachmentCard } from "@/components/app/attachment-card";
 import type { PostFileEntry } from "@/db/post-files/schema";
-import { isAndroidWrapper, saveBlobViaBridge } from "@/lib/download-image";
+import { saveBlob } from "@/lib/download-image";
 
 /** Rozmiar pliku po ludzku: "512 B", "12,5 KB", "3,2 MB". */
 export function formatPostFileSize(bytes: number): string {
@@ -33,24 +33,12 @@ function iconForMime(mimeType: string): ComponentType<{ className?: string }> {
 
 /**
  * Pobieranie załącznika (#243): bajty z autoryzowanego endpointu (sesją), potem
- * zapis blobem. W powłoce Androida bajty przekazuje mostek (MediaStore Downloads)
- * — ta sama droga co pobieranie zdjęć (#225).
+ * zapis jak zdjęć — w powłoce Androida mostkiem, w przeglądarce kotwicą.
  */
 async function downloadPostFile(postId: string, file: PostFileEntry): Promise<void> {
 	try {
 		const blob = await fetchPostFile(postId, file.id);
-		if (isAndroidWrapper()) {
-			await saveBlobViaBridge(blob, file.name);
-			return;
-		}
-		const blobUrl = URL.createObjectURL(blob);
-		const link = document.createElement("a");
-		link.href = blobUrl;
-		link.download = file.name;
-		document.body.appendChild(link);
-		link.click();
-		link.remove();
-		URL.revokeObjectURL(blobUrl);
+		await saveBlob(blob, file.name);
 	} catch {
 		toast.error("Nie udało się pobrać pliku");
 	}

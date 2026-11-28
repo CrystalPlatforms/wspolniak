@@ -1,8 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { downloadImage, isAndroidWrapper, saveBlobViaBridge } from "@/lib/download-image";
+import { downloadImage, isAndroidWrapper, saveBlob } from "@/lib/download-image";
 
-function mockFetchSuccess() {
+function mockFetchSuccess(options: { withLength?: boolean } = {}) {
 	const mockBlob = new Blob(["fake-image-data"], { type: "image/jpeg" });
+	if (options.withLength) {
+		const bytes = new TextEncoder().encode("fake-image-data");
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue({
+				ok: true,
+				headers: {
+					get: (name: string) => (name === "content-length" ? String(bytes.length) : "image/jpeg"),
+				},
+				body: new ReadableStream({
+					start(controller) {
+						controller.enqueue(bytes);
+						controller.close();
+					},
+				}),
+			}),
+		);
+		return;
+	}
 	vi.stubGlobal(
 		"fetch",
 		vi.fn().mockResolvedValue({
@@ -18,45 +37,75 @@ function mockFetchFailure() {
 	vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 }));
 }
 
-function mockCreateObjectURL() {
-	const url = "blob:http://localhost/fake";
+function stubAnchor() {
+	const clickSpy = vi.fn();
 	vi.stubGlobal("URL", {
 		...URL,
-		createObjectURL: vi.fn().mockReturnValue(url),
+		createObjectURL: vi.fn().mockReturnValue("blob:http://localhost/fake"),
 		revokeObjectURL: vi.fn(),
 	});
-	return url;
-}
-
-function mockAnchorElement() {
-	const clickSpy = vi.fn();
-	const anchor = { click: clickSpy, href: "", download: "", style: {} };
-	const createElementSpy = vi.fn().mockReturnValue(anchor);
-	const appendChildSpy = vi.fn();
-	const removeChildSpy = vi.fn();
-
 	vi.stubGlobal("document", {
 		...document,
-		createElement: createElementSpy,
-		body: { appendChild: appendChildSpy, removeChild: removeChildSpy },
+		createElement: vi.fn().mockReturnValue({ click: clickSpy, href: "", download: "", style: {} }),
+		body: { appendChild: vi.fn(), removeChild: vi.fn() },
 	});
-
-	return { clickSpy, anchor, createElementSpy, appendChildSpy, removeChildSpy };
+	return { clickSpy, createObjectURL: vi.mocked(URL.createObjectURL) };
 }
 
-describe("downloadImage", () => {
-	afterEach(() => vi.restoreAllMocks());
+type BridgeShape = {
+	getPendingFiles: () => string;
+	clearPendingFiles: () => void;
+	saveFile?: (name: string, mime: string, base64: string) => boolean;
+};
 
+function stubBridge(saveFile?: BridgeShape["saveFile"]) {
+	(globalThis as Record<string, unknown>).WspolniakBridge = {
+		getPendingFiles: () => "[]",
+		clearPendingFiles: () => {},
+		saveFile,
+	};
+}
+
+/** Telefon z Web Share API: mobilny UA + navigator.share/canShare. */
+function stubMobileShare() {
+	Object.defineProperty(navigator, "userAgent", {
+		value: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+		configurable: true,
+	});
+	const share = vi.fn(async (_data: ShareData) => {});
+	Object.assign(navigator, { share, canShare: () => true });
+	return share;
+}
+
+afterEach(() => {
+	delete (globalThis as Record<string, unknown>).WspolniakBridge;
+	delete (navigator as { share?: unknown }).share;
+	delete (navigator as { canShare?: unknown }).canShare;
+	delete (navigator as { userAgent?: unknown }).userAgent;
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
+describe("downloadImage", () => {
 	it("fetches image and triggers download", async () => {
 		mockFetchSuccess();
-		const blobUrl = mockCreateObjectURL();
-		const { clickSpy } = mockAnchorElement();
+		const { clickSpy, createObjectURL } = stubAnchor();
 
 		await downloadImage("https://example.com/image.jpg", "photo.jpg");
 
 		expect(fetch).toHaveBeenCalledWith("https://example.com/image.jpg");
-		expect(clickSpy).toHaveBeenCalled();
-		expect(URL.revokeObjectURL).toHaveBeenCalledWith(blobUrl);
+		expect(clickSpy).toHaveBeenCalledTimes(1);
+		expect(createObjectURL).toHaveBeenCalledTimes(1);
+	});
+
+	it("raportuje postęp, gdy serwer podaje content-length", async () => {
+		mockFetchSuccess({ withLength: true });
+		stubAnchor();
+		const onProgress = vi.fn();
+
+		await downloadImage("https://example.com/image.jpg", "photo.jpg", onProgress);
+
+		expect(onProgress).toHaveBeenLastCalledWith(15, 15);
 	});
 
 	it("opens image in new tab on download failure", async () => {
@@ -68,33 +117,65 @@ describe("downloadImage", () => {
 
 		expect(openSpy).toHaveBeenCalledWith("https://example.com/image.jpg", "_blank");
 	});
-});
 
-// Powłoka Androida (#225): blob+a[download] nie działa w WebView — pobieranie idzie
-// przez nawigację na trasę attachment /api/app/images/:id/download, którą łapie
-// DownloadListener (DownloadManager). Założenia: nazwa leci w query, cfImageId
-// identyfikuje zdjęcie po stronie serwera (sesja autoryzuje).
-describe("powłoka Androida (#225)", () => {
-	afterEach(() => {
-		delete (globalThis as Record<string, unknown>).WspolniakBridge;
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
+	it("telefon z Web Share: proponuje arkusz udostępniania zamiast zapisu (bez content-length)", async () => {
+		mockFetchSuccess();
+		const share = stubMobileShare();
+		const { createObjectURL } = stubAnchor();
+
+		await downloadImage("https://example.com/image.jpg", "photo.jpg");
+
+		expect(share).toHaveBeenCalledTimes(1);
+		const [shared] = share.mock.calls[0]?.[0]?.files ?? [];
+		expect(shared).toBeInstanceOf(File);
+		expect(shared).toMatchObject({ name: "photo.jpg", type: "image/jpeg" });
+		expect(createObjectURL).not.toHaveBeenCalled();
 	});
 
-	it("saveBlobViaBridge przekazuje base64 do mostka i raportuje sukces", async () => {
+	it("telefon z Web Share: proponuje arkusz udostępniania także przy strumieniu z content-length", async () => {
+		mockFetchSuccess({ withLength: true });
+		const share = stubMobileShare();
+		const { createObjectURL } = stubAnchor();
+
+		await downloadImage("https://example.com/image.jpg", "photo.jpg");
+
+		expect(share).toHaveBeenCalledTimes(1);
+		expect(createObjectURL).not.toHaveBeenCalled();
+	});
+
+	it("zamknięcie arkusza przez użytkownika spada do zwykłego zapisu", async () => {
+		mockFetchSuccess();
+		const share = stubMobileShare();
+		share.mockRejectedValue(new DOMException("share aborted", "AbortError"));
+		const { clickSpy } = stubAnchor();
+
+		await downloadImage("https://example.com/image.jpg", "photo.jpg");
+
+		expect(clickSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("desktop bez Web Share zapisuje plik", async () => {
+		mockFetchSuccess();
+		const { clickSpy } = stubAnchor();
+
+		await downloadImage("https://example.com/image.jpg", "photo.jpg");
+
+		expect(clickSpy).toHaveBeenCalledTimes(1);
+	});
+});
+
+// Powłoka Androida (#225): blob+a[download] nie działa w WebView — bajty idą
+// mostkiem do MediaStore (saveFile), bez nawigacji.
+describe("zapis w powłoce Androida (#225)", () => {
+	it("saveBlob przekazuje base64 do mostka, potwierdza zapis i nie tworzy kotwicy", async () => {
 		const saveFile = vi.fn((_name: string, _mime: string, _base64: string) => true);
-		(globalThis as Record<string, unknown>).WspolniakBridge = {
-			getPendingFiles: () => "[]",
-			clearPendingFiles: () => {},
-			saveFile,
-		};
+		stubBridge(saveFile);
+		const alert = vi.fn();
+		vi.stubGlobal("alert", alert);
+		const { clickSpy, createObjectURL } = stubAnchor();
 
-		const result = await saveBlobViaBridge(
-			new Blob(["abc"], { type: "image/jpeg" }),
-			"wakacje.jpg",
-		);
+		await saveBlob(new Blob(["abc"], { type: "image/jpeg" }), "wakacje.jpg");
 
-		expect(result).toBe(true);
 		expect(saveFile).toHaveBeenCalledWith(
 			"wakacje.jpg",
 			"image/jpeg",
@@ -102,36 +183,42 @@ describe("powłoka Androida (#225)", () => {
 		);
 		const base64 = saveFile.mock.calls[0]?.[2] ?? "";
 		expect(atob(base64)).toBe("abc");
+		expect(alert).toHaveBeenCalledWith(
+			"Zapisano do galerii, jeśli nie ma — powinno być w Pobranych",
+		);
+		expect(createObjectURL).not.toHaveBeenCalled();
+		expect(clickSpy).not.toHaveBeenCalled();
 	});
 
-	it("saveBlobViaBridge bez mostka zwraca false", async () => {
-		expect(await saveBlobViaBridge(new Blob(["abc"]), "x.jpg")).toBe(false);
+	it("starsza powłoka bez saveFile: zapis kotwicą, bez potwierdzenia", async () => {
+		stubBridge(undefined);
+		const alert = vi.fn();
+		vi.stubGlobal("alert", alert);
+		const { clickSpy } = stubAnchor();
+
+		await saveBlob(new Blob(["abc"]), "x.jpg");
+
+		expect(clickSpy).toHaveBeenCalledTimes(1);
+		expect(alert).not.toHaveBeenCalled();
 	});
 
-	it("downloadImage używa saveOverride zamiast kotwicy (powłoka)", async () => {
+	it("downloadImage w powłoce idzie mostkiem zamiast kotwicy", async () => {
 		mockFetchSuccess();
-		const createObjectSpy = vi.fn(() => "blob:http://localhost/fake");
-		vi.stubGlobal("URL", {
-			...URL,
-			createObjectURL: createObjectSpy,
-			revokeObjectURL: vi.fn(),
-		});
-		const saveOverride = vi.fn(async (_blob: Blob, _filename: string) => true);
+		const saveFile = vi.fn((_name: string, _mime: string, _base64: string) => true);
+		stubBridge(saveFile);
+		vi.stubGlobal("alert", vi.fn());
+		const { createObjectURL } = stubAnchor();
 
-		await downloadImage("https://example.com/image.jpg", "photo.jpg", undefined, saveOverride);
+		await downloadImage("https://example.com/image.jpg", "photo.jpg");
 
-		expect(saveOverride).toHaveBeenCalledTimes(1);
-		expect(saveOverride.mock.calls[0]?.[1]).toBe("photo.jpg");
-		expect(createObjectSpy).not.toHaveBeenCalled();
+		expect(saveFile.mock.calls[0]?.[0]).toBe("photo.jpg");
+		expect(createObjectURL).not.toHaveBeenCalled();
 	});
 
 	it("isAndroidWrapper rozpoznaje obecność i brak mostka", () => {
 		expect(isAndroidWrapper()).toBe(false);
 
-		(globalThis as Record<string, unknown>).WspolniakBridge = {
-			getPendingFiles: () => "[]",
-			clearPendingFiles: () => {},
-		};
+		stubBridge(undefined);
 		expect(isAndroidWrapper()).toBe(true);
 	});
 });
