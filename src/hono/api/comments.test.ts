@@ -24,6 +24,12 @@ vi.mock("@/db/mentions/queries", () => ({
 	createMentions: vi.fn(),
 }));
 
+vi.mock("@/core/notify", () => ({
+	notifyNewComment: vi.fn(),
+	notifyMentions: vi.fn(),
+}));
+
+import { notifyMentions, notifyNewComment } from "@/core/notify";
 import {
 	countRepliesByComment,
 	createComment,
@@ -47,16 +53,28 @@ const mockGetComment = vi.mocked(getCommentById);
 const mockUpdateBody = vi.mocked(updateCommentBody);
 const mockSoftDelete = vi.mocked(softDeleteComment);
 const mockCreateMentions = vi.mocked(createMentions);
+const mockNotifyNewComment = vi.mocked(notifyNewComment);
+const mockNotifyMentions = vi.mocked(notifyMentions);
+
+const env = { SESSION_SECRET: "secret" };
+
+// Push leci w tle przez c.executionCtx — Hono rzuca bez kontekstu wykonania.
+const waitUntil = vi.fn();
+const executionCtx = {
+	waitUntil,
+	passThroughOnException: () => {},
+} as unknown as ExecutionContext;
 
 function createApi() {
 	const api = new Hono<{
 		Bindings: { SESSION_SECRET: string };
 	}>().basePath("/api/app");
 	api.route("/posts", commentsEndpoint);
-	return api;
+	return {
+		request: (path: string, init?: RequestInit, requestEnv = env) =>
+			api.request(path, init, requestEnv, executionCtx),
+	};
 }
-
-const env = { SESSION_SECRET: "secret" };
 
 function authedRequest(_path: string, init?: RequestInit) {
 	return {
@@ -119,6 +137,37 @@ describe("POST /api/app/posts/:postId/comments", () => {
 			authorId: "u1",
 			body: "Fajne zdjęcie!",
 		});
+		expect(mockNotifyNewComment).toHaveBeenCalledExactlyOnceWith(env, {
+			postId: "post-1",
+			postAuthorId: "u1",
+			authorId: "u1",
+			authorName: "Tomek",
+			snippet: "Fajne zdjęcie!",
+		});
+		expect(waitUntil).toHaveBeenCalledTimes(1);
+		expect(mockNotifyMentions).not.toHaveBeenCalled();
+	});
+
+	it("notifies the post author with a 100-character snippet of the body", async () => {
+		mockGetPost.mockResolvedValue(samplePost);
+		mockCreateComment.mockResolvedValue(sampleComment);
+
+		const api = createApi();
+		const res = await api.request(
+			"/api/app/posts/post-1/comments",
+			authedRequest("/", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ body: "x".repeat(150) }),
+			}),
+			env,
+		);
+
+		expect(res.status).toBe(201);
+		expect(mockNotifyNewComment).toHaveBeenCalledExactlyOnceWith(
+			env,
+			expect.objectContaining({ snippet: "x".repeat(100) }),
+		);
 	});
 
 	it("returns 401 without session", async () => {
@@ -318,6 +367,24 @@ describe("PATCH /api/app/posts/:postId/comments/:commentId", () => {
 		expect(res.status).toBe(404);
 	});
 
+	it("returns 404 when the comment belongs to a different post", async () => {
+		mockGetComment.mockResolvedValue({ ...sampleComment, postId: "other-post" });
+
+		const api = createApi();
+		const res = await api.request(
+			"/api/app/posts/post-1/comments/comment-1",
+			authedRequest("/", {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ body: "Hack" }),
+			}),
+			env,
+		);
+
+		expect(res.status).toBe(404);
+		expect(mockUpdateBody).not.toHaveBeenCalled();
+	});
+
 	it("returns 400 when body exceeds 1000 characters", async () => {
 		mockGetComment.mockResolvedValue(sampleComment);
 
@@ -398,6 +465,20 @@ describe("DELETE /api/app/posts/:postId/comments/:commentId", () => {
 		);
 
 		expect(res.status).toBe(404);
+	});
+
+	it("returns 404 when the comment belongs to a different post", async () => {
+		mockGetComment.mockResolvedValue({ ...sampleComment, postId: "other-post" });
+
+		const api = createApi();
+		const res = await api.request(
+			"/api/app/posts/post-1/comments/comment-1",
+			authedRequest("/", { method: "DELETE" }),
+			env,
+		);
+
+		expect(res.status).toBe(404);
+		expect(mockSoftDelete).not.toHaveBeenCalled();
 	});
 
 	it("returns 401 without session", async () => {
@@ -619,6 +700,12 @@ describe("POST /api/app/posts/:postId/comments — mentions", () => {
 			commentId: "comment-1",
 			userIds: ["u-ania", "u-andrzej"],
 		});
+		expect(mockNotifyMentions).toHaveBeenCalledExactlyOnceWith(env, {
+			postId: "post-1",
+			actorId: "u1",
+			actorName: "Tomek",
+			userIds: ["u-ania", "u-andrzej"],
+		});
 	});
 
 	it("registers nothing when no mentions are provided (manual @imię → no push)", async () => {
@@ -638,6 +725,7 @@ describe("POST /api/app/posts/:postId/comments — mentions", () => {
 
 		expect(res.status).toBe(201);
 		expect(mockCreateMentions).not.toHaveBeenCalled();
+		expect(mockNotifyMentions).not.toHaveBeenCalled();
 	});
 
 	it("rejects mention with empty userId via schema validation", async () => {
@@ -694,5 +782,13 @@ describe("POST /api/app/posts/:postId/comments/:commentId/replies — mentions",
 			commentId: "reply-1",
 			userIds: ["u-ania"],
 		});
+		expect(mockNotifyMentions).toHaveBeenCalledExactlyOnceWith(env, {
+			postId: "post-1",
+			actorId: "u1",
+			actorName: "Tomek",
+			userIds: ["u-ania"],
+		});
+		// Odpowiedź nie wysyła powiadomienia „skomentował(a) Twoje zdjęcie".
+		expect(mockNotifyNewComment).not.toHaveBeenCalled();
 	});
 });

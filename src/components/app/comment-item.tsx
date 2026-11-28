@@ -3,8 +3,9 @@
 import { IconArrowBackUp } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { addReply, type CommentReply, type CommentThread, commentKeys } from "@/api/comments";
+import { postKeys } from "@/api/posts";
 import { CommentActions } from "@/components/app/comment-actions";
-import type { CommentWithAuthor } from "@/components/app/comment-section";
 import { EmojiReactions } from "@/components/app/emoji-reactions";
 import { type Mention, MentionInput } from "@/components/app/mention-input";
 import { MentionText } from "@/components/app/mention-text";
@@ -14,23 +15,10 @@ import { Loader } from "@/components/ui/loader";
 import { canAddReply } from "@/db/comments/reply-rules";
 
 interface CommentItemProps {
-	comment: CommentWithAuthor;
+	comment: CommentThread | CommentReply;
 	postId: string;
 	currentUserId: string;
 	currentUserRole: string;
-}
-
-async function addReply(postId: string, commentId: string, body: string, mentions: Mention[]) {
-	const res = await fetch(`/api/app/posts/${postId}/comments/${commentId}/replies`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ body, mentions }),
-	});
-	if (!res.ok) {
-		const json = (await res.json().catch(() => ({ error: "" }))) as { error?: string };
-		throw new Error(json.error || "Nie udało się dodać odpowiedzi");
-	}
-	return res.json();
 }
 
 function formatCommentDate(iso: string): string {
@@ -50,16 +38,20 @@ export function CommentItem({ comment, postId, currentUserId, currentUserRole }:
 
 	const isTopLevel = comment.parentId === null;
 	const canManage = currentUserId === comment.authorId || currentUserRole === "admin";
-	const replyAllowed = isTopLevel && canAddReply(comment.replies.length);
+	// Odpowiedzi niosą tylko komentarze główne — pole istnieje wyłącznie w wątku.
+	const replies = "replies" in comment ? comment.replies : [];
+	const replyAllowed = isTopLevel && canAddReply(replies.length);
 
 	const replyMutation = useMutation({
 		mutationFn: ({ body, mentions }: { body: string; mentions: Mention[] }) =>
-			addReply(postId, comment.id, body, mentions),
+			addReply(postId, comment.id, { body, mentions }),
 		onSuccess: async () => {
 			setReplyBody("");
 			setReplyMentions([]);
 			setShowReplyForm(false);
-			await queryClient.invalidateQueries({ queryKey: ["comments", postId] });
+			await queryClient.invalidateQueries({ queryKey: commentKeys.list(postId) });
+			// Odpowiedź liczy się do licznika komentarzy posta w widoku posta.
+			await queryClient.invalidateQueries({ queryKey: postKeys.detail(postId) });
 		},
 	});
 
@@ -76,9 +68,9 @@ export function CommentItem({ comment, postId, currentUserId, currentUserRole }:
 				<time className="text-xs text-muted-foreground" dateTime={comment.createdAt}>
 					{formatCommentDate(comment.createdAt)}
 				</time>
-				{isTopLevel && comment.replies.length > 0 && (
+				{isTopLevel && replies.length > 0 && (
 					<span className="text-xs text-muted-foreground">
-						{comment.replies.length} {comment.replies.length === 1 ? "odpowiedź" : "odpowiedzi"}
+						{replies.length} {replies.length === 1 ? "odpowiedź" : "odpowiedzi"}
 					</span>
 				)}
 				<div className="ml-auto flex items-center gap-1">
@@ -164,9 +156,9 @@ export function CommentItem({ comment, postId, currentUserId, currentUserRole }:
 				</div>
 			)}
 
-			{isTopLevel && comment.replies.length > 0 && (
+			{isTopLevel && replies.length > 0 && (
 				<div className="mt-3 space-y-2 border-l border-border pl-3">
-					{comment.replies.map((reply) => (
+					{replies.map((reply) => (
 						<CommentItem
 							key={reply.id}
 							comment={reply}

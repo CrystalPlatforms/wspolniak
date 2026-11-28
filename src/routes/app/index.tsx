@@ -3,8 +3,8 @@
 import { IconSearch, IconSettings } from "@tabler/icons-react";
 import { infiniteQueryOptions, useInfiniteQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { type FeedPage, postKeys } from "@/api/posts";
 import { Feed } from "@/components/app/feed";
-import { type FeedPage, feedQueryKey } from "@/components/app/feed-query";
 import { PullToRefresh } from "@/components/app/pull-to-refresh";
 import { useVideoPublishedToast } from "@/components/app/use-video-published-toast";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,7 @@ type FeedCursor = NonNullable<FeedPage["meta"]["nextCursor"]>;
  * assembleFeedPage server-side; na kliencie RPC-uje. Wynik ma daty zserializowane do ISO (string).
  */
 export const feedOptions = infiniteQueryOptions({
-	queryKey: feedQueryKey,
+	queryKey: postKeys.feed(),
 	queryFn: ({ pageParam }: { pageParam: FeedCursor | undefined }) =>
 		getFeedPage({ data: { cursor: pageParam } }).then((page) => page as unknown as FeedPage),
 	initialPageParam: undefined as FeedCursor | undefined,
@@ -78,7 +78,7 @@ function FeedScreen() {
 					</Link>
 				</div>
 				<Feed
-					posts={allPosts as never[]}
+					posts={allPosts}
 					imageAccountHash={imageAccountHash}
 					currentUserId={session.userId}
 					currentUserRole={session.role}

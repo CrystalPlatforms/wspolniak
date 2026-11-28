@@ -3,42 +3,18 @@
 import { IconPlus } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { albumKeys, fetchAlbums } from "@/api/albums";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getImageUrl } from "@/images/client";
 
-/** Współdzielony klucz zapytania o kafelki albumów (invalidacja po utworzeniu). */
-const ALBUMS_LIST_KEY = ["albums", "list"] as const;
-
-interface AlbumTileDto {
-	id: string;
-	title: string;
-	creatorId: string;
-	photoCount: number;
-	videoCount: number;
-	coverImageId: string | null;
-}
-
-interface AlbumsResponse {
-	data: AlbumTileDto[];
-	meta: { imageAccountHash: string };
-}
-
-async function fetchAlbums(): Promise<AlbumsResponse> {
-	const res = await fetch("/api/app/albums");
-	if (!res.ok) throw new Error("Nie udało się pobrać albumów");
-	return (await res.json()) as AlbumsResponse;
-}
-
 /**
  * Sekcja „Albumy" (#170): siatka kafelków (okładka = pierwsze zdjęcie, tytuł,
- * licznik) w kolejności z API (newest-first). Od #173 na kafelku twórcy/admina
- * jest menu „⋯" (zmiana nazwy, usunięcie albumu).
+ * licznik zdjęć) w kolejności z API (newest-first).
  */
-/** Reviza #187: menu „⋯" z kafelka usunięte — zarządzanie idzie z widoku albumu. */
 export function AlbumsList() {
 	const navigate = useNavigate();
-	const { data, isPending } = useQuery({ queryKey: ALBUMS_LIST_KEY, queryFn: fetchAlbums });
+	const { data, isPending } = useQuery({ queryKey: albumKeys.list(), queryFn: fetchAlbums });
 
 	const tiles = data?.data ?? [];
 	const imageAccountHash = data?.meta.imageAccountHash ?? "";
@@ -55,7 +31,6 @@ export function AlbumsList() {
 
 	return (
 		<>
-			{/* Header 1:1 jak w /app/video (#170 reviza): tytuł + ghost IconPlus (sama ikona). */}
 			<div className="mb-6 flex items-center gap-2">
 				<h1 className="text-2xl font-bold text-foreground">Albumy</h1>
 				<div className="flex-1" />
@@ -75,7 +50,6 @@ export function AlbumsList() {
 				</div>
 			) : (
 				<div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-					{" "}
 					{tiles.map((tile) => (
 						<div key={tile.id} className="group relative">
 							<Link to="/app/albums/$id" params={{ id: tile.id }} className="block">
@@ -95,7 +69,6 @@ export function AlbumsList() {
 								<p className="mt-2 truncate text-sm font-medium text-foreground">{tile.title}</p>
 								<p className="text-xs text-muted-foreground">
 									{tile.photoCount} {tile.photoCount === 1 ? "zdjęcie" : "zdjęć"}
-									{tile.videoCount > 0 && ` · ${tile.videoCount} wideo`}
 								</p>
 							</Link>
 						</div>

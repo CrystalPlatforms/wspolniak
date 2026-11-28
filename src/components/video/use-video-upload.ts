@@ -1,4 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { ApiError } from "@/api/client";
+import {
+	confirmVideoUpload,
+	startVideoUpload,
+	type UploadedVideo,
+	uploadVideoChunk,
+} from "@/api/video";
 import { planChunks } from "./plan-chunks";
 
 /** Rozmiar chunka uploadu — 16 MiB (dobry margines pod limit 100 MB Workera). */
@@ -20,21 +27,12 @@ export interface VideoUploadInput {
 	description: string | null;
 }
 
-export interface VideoUploadDeps {
-	/** Jedyna granica sieci — mockowana w testach, w aplikacji realny `fetch`. */
-	fetchFn: typeof fetch;
-}
-
 export interface VideoUploadProgress {
 	uploadedBytes: number;
 	totalBytes: number;
 }
 
-/** Wideo po uploadzie — dane z YouTube do osadzenia w poście (#194). */
-export interface UploadedVideo {
-	youtubeVideoId: string;
-	thumbnailUrl: string;
-}
+export type { UploadedVideo };
 
 /** Błąd HTTP z pipeline'u uploadu — `status` pozwala rozpoznać 503 (brak połączenia). */
 export class VideoUploadHttpError extends Error {
@@ -47,16 +45,6 @@ export class VideoUploadHttpError extends Error {
 	}
 }
 
-async function errorMessage(res: Response): Promise<string> {
-	try {
-		const body = (await res.json()) as { error?: string };
-		if (body.error) return body.error;
-	} catch {
-		/* odpowiedź nie jest JSON-em */
-	}
-	return `Błąd uploadu (${res.status})`;
-}
-
 /**
  * Pełny lifecycle uploadu wideo (deep module, testowalny bez Reacta):
  * 1. `POST /upload-session` — limit dzienny + start sesji resumable.
@@ -64,74 +52,48 @@ async function errorMessage(res: Response): Promise<string> {
  * 3. `POST /confirm` — passthrough (#194): NIC nie zapisuje, zwraca id + miniaturę,
  *    które klient osadza w payloadzie posta.
  *
- * Błąd na którymś kroku → rzucany jako `VideoUploadHttpError` (inne błędy propagują).
+ * Błąd HTTP na którymś kroku → rzucany jako `VideoUploadHttpError` (inne błędy propagują).
  */
 export async function runVideoUpload(
 	input: VideoUploadInput,
 	onProgress: (p: VideoUploadProgress) => void,
-	deps: VideoUploadDeps,
 ): Promise<UploadedVideo> {
-	const { fetchFn } = deps;
-	const plan = planChunks(input.file.size, VIDEO_CHUNK_SIZE_BYTES);
+	try {
+		const plan = planChunks(input.file.size, VIDEO_CHUNK_SIZE_BYTES);
 
-	const sessionRes = await fetchFn("/api/video/upload-session", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
+		const sessionUrl = await startVideoUpload({
 			title: input.title,
 			description: input.description,
 			size: input.file.size,
 			mime: input.file.type || "video/mp4",
-		}),
-	});
-	if (!sessionRes.ok) {
-		throw new VideoUploadHttpError(await errorMessage(sessionRes), sessionRes.status);
-	}
-	const { data: session } = (await sessionRes.json()) as { data: { sessionUrl: string } };
+		});
 
-	let youtubeVideoId = "";
-	let thumbnailUrl = "";
-	let uploadedBytes = 0;
+		let youtubeVideoId = "";
+		let thumbnailUrl = "";
+		let uploadedBytes = 0;
 
-	for (const chunk of plan) {
-		const chunkRes = await fetchFn("/api/video/upload-chunk", {
-			method: "PUT",
-			headers: {
-				"content-range": `bytes ${chunk.start}-${chunk.end}/${chunk.total}`,
-				"x-upload-session": session.sessionUrl,
-			},
-			body: input.file.slice(chunk.start, chunk.end + 1),
-			duplex: "half",
-		} as RequestInit);
-		if (!chunkRes.ok) {
-			throw new VideoUploadHttpError(await errorMessage(chunkRes), chunkRes.status);
+		for (const chunk of plan) {
+			const chunkData = await uploadVideoChunk({
+				sessionUrl,
+				range: chunk,
+				chunk: input.file.slice(chunk.start, chunk.end + 1),
+			});
+			uploadedBytes += chunk.end - chunk.start + 1;
+			onProgress({ uploadedBytes, totalBytes: input.file.size });
+
+			if (chunkData.complete && chunkData.video) {
+				youtubeVideoId = chunkData.video.id;
+				thumbnailUrl = chunkData.video.thumbnailUrl;
+			}
 		}
 
-		const { data: chunkData } = (await chunkRes.json()) as {
-			data: { complete: boolean; video?: { id: string; thumbnailUrl: string } };
-		};
-		uploadedBytes += chunk.end - chunk.start + 1;
-		onProgress({ uploadedBytes, totalBytes: input.file.size });
+		if (!youtubeVideoId) throw new Error("Upload zakończony bez id wideo");
 
-		if (chunkData.complete && chunkData.video) {
-			youtubeVideoId = chunkData.video.id;
-			thumbnailUrl = chunkData.video.thumbnailUrl;
+		return await confirmVideoUpload({ youtubeVideoId, thumbnailUrl });
+	} catch (error) {
+		if (error instanceof ApiError) {
+			throw new VideoUploadHttpError(error.message, error.status);
 		}
+		throw error;
 	}
-
-	if (!youtubeVideoId) throw new Error("Upload zakończony bez id wideo");
-
-	const confirmRes = await fetchFn("/api/video/confirm", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ youtubeVideoId, thumbnailUrl }),
-	});
-	if (!confirmRes.ok) {
-		throw new VideoUploadHttpError(await errorMessage(confirmRes), confirmRes.status);
-	}
-	const { data: video } = (await confirmRes.json()) as {
-		data: { youtubeVideoId: string; thumbnailUrl: string };
-	};
-
-	return { youtubeVideoId: video.youtubeVideoId, thumbnailUrl: video.thumbnailUrl };
 }

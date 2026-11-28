@@ -3,6 +3,7 @@
 import { IconMoodPuzzled } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { fetchReactionUsers, reactionKeys } from "@/api/reactions";
 import {
 	Dialog,
 	DialogContent,
@@ -10,21 +11,14 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
-import type { ReactionTarget, ReactionWithUser } from "@/db/post-reactions/queries";
+import type { ReactionTarget } from "@/db/post-reactions/queries";
 import { AppleEmoji } from "./apple-emoji";
-import { REACTION_ORDER, targetKey, targetUrls } from "./reaction-config";
+import { REACTION_ORDER } from "./reaction-config";
 
 interface ReactionsDialogProps {
 	target: ReactionTarget;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-}
-
-async function fetchReactionUsers(url: string): Promise<ReactionWithUser[]> {
-	const res = await fetch(url);
-	if (!res.ok) throw new Error("Failed to fetch reaction users");
-	const json = (await res.json()) as { data: ReactionWithUser[] };
-	return json.data;
 }
 
 /**
@@ -34,10 +28,9 @@ async function fetchReactionUsers(url: string): Promise<ReactionWithUser[]> {
  * (ReactionChips).
  */
 export function ReactionsDialog({ target, open, onOpenChange }: ReactionsDialogProps) {
-	const usersKey = [...targetKey(target), "users"] as const;
 	const { data: reactions = [] } = useQuery({
-		queryKey: usersKey,
-		queryFn: () => fetchReactionUsers(targetUrls(target).users),
+		queryKey: reactionKeys.users(target),
+		queryFn: () => fetchReactionUsers(target),
 		enabled: open,
 	});
 

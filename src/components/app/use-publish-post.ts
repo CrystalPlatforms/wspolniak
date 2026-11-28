@@ -3,10 +3,17 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
-import { feedQueryKey } from "@/components/app/feed-query";
+import { ApiError } from "@/api/client";
+import { uploadPostFile } from "@/api/post-files";
+import { postKeys, postsUrl } from "@/api/posts";
 import type { Mention } from "@/components/app/mention-input";
 import { runVideoUpload, VideoUploadHttpError } from "@/components/video/use-video-upload";
-import type { PostVideoEntry } from "@/db/posts";
+import type { PostFileMeta } from "@/db/post-files/schema";
+import {
+	type CreatePostRequest,
+	MAX_DESCRIPTION_LENGTH,
+	type PostVideoEntry,
+} from "@/db/posts/schema";
 import {
 	type ImageUploadProgress,
 	UploadFlowError,
@@ -61,10 +68,10 @@ export interface RunPublishFlowOptions {
 	 * transferu (< 100 KB/s po 2 s) — wołane per plik, NIE przerywa uploadu.
 	 */
 	onSlowUpload?: (fileName: string) => void;
-	/** Postęp uploadu zdjęć z realnych bajtów („Zdjęcie i/N — x%") — issue #203. */
+	/** Postęp uploadu zdjęć z realnych bajtów („Zdjęcie i/N — x") — issue #203. */
 	onImageProgress?: (p: ImageUploadProgress) => void;
 	/** Jedyna granica sieci — mockowana w testach, realna w hooku usePublishPost. */
-	createPostFn?: (input: PublishPostInput & { videos?: unknown }) => Promise<unknown>;
+	createPostFn?: (input: PublishPostInput & { videos: PostVideoEntry[] }) => Promise<unknown>;
 	/** Granica uploadu wideo (session → chunks → confirm) — mockowana w testach. */
 	uploadVideoFn?: typeof runVideoUpload;
 }
@@ -73,26 +80,22 @@ export interface RunPublishFlowOptions {
  * Upload plików posta (#243): po jednym multipart POST na plik do R2, kolejność
  * zachowana (jak plan wideo). Zwraca metadane do pola `files` create/PATCH.
  */
-export async function uploadPostFilesForCreate(
-	files: File[],
-): Promise<{ key: string; name: string; size: number; mimeType: string }[]> {
-	const metas: { key: string; name: string; size: number; mimeType: string }[] = [];
+export async function uploadPostFilesForCreate(files: File[]): Promise<PostFileMeta[]> {
+	const metas: PostFileMeta[] = [];
 	for (const file of files) {
-		const formData = new FormData();
-		formData.append("file", file, file.name);
-		const res = await fetch("/api/app/post-files", { method: "POST", body: formData });
-		if (!res.ok) {
-			throw new UploadFlowError(
-				"create-post",
-				"http",
-				"Nie udało się wysłać plików",
-				`HTTP ${res.status}`,
-			);
+		try {
+			metas.push(await uploadPostFile(file));
+		} catch (error) {
+			if (error instanceof ApiError) {
+				throw new UploadFlowError(
+					"create-post",
+					"http",
+					"Nie udało się wysłać plików",
+					[`HTTP ${error.status}`, error.message].join(" — "),
+				);
+			}
+			throw error;
 		}
-		const json = (await res.json()) as {
-			data: { key: string; name: string; size: number; mimeType: string };
-		};
-		metas.push(json.data);
 	}
 	return metas;
 }
@@ -144,7 +147,6 @@ export async function uploadVideoPlan(
 						p.totalBytes === 0 ? 0 : Math.round((p.uploadedBytes / p.totalBytes) * 100);
 					onProgress({ videoIndex: index, total: plan.length, percent });
 				},
-				{ fetchFn: fetch },
 			);
 			entries.push({
 				youtubeVideoId: uploaded.youtubeVideoId,
@@ -190,7 +192,7 @@ async function uploadPendingVideos(
 export async function runPublishFlow(options: RunPublishFlowOptions): Promise<void> {
 	const create =
 		options.createPostFn ??
-		((input: PublishPostInput) =>
+		((input: PublishPostInput & { videos: PostVideoEntry[] }) =>
 			createPost(input, {
 				onSlowLink: options.onSlowUpload,
 				onImageProgress: options.onImageProgress,
@@ -204,7 +206,7 @@ export async function runPublishFlow(options: RunPublishFlowOptions): Promise<vo
 		...options.input,
 		videos: videoEntries,
 	});
-	await options.queryClient.refetchQueries({ queryKey: feedQueryKey });
+	await options.queryClient.refetchQueries({ queryKey: postKeys.feed() });
 	const remaining = PUBLISH_BAR_DURATION_MS - (Date.now() - options.startedAt);
 	if (remaining > 0) {
 		await new Promise((resolve) => setTimeout(resolve, remaining));
@@ -227,11 +229,23 @@ export interface CreatePostCallbacks {
  * Realna funkcja create (granica sieci): kompresja + upload zdjęć i create postu.
  * Zdjęcia przez uploadImages (issue #135, #203: XHR bez twardego limitu,
  * progres % z realnych bajtów, wolne łącze z przepustowości, concurrency 2).
+ * Odrzucenia serwera (limit dzienny, walidacja) przechodzą z własnym komunikatem serwera.
  */
 export async function createPost(
-	input: PublishPostInput & { videos?: unknown },
+	input: PublishPostInput & { videos?: PostVideoEntry[] },
 	callbacks?: CreatePostCallbacks,
-): Promise<unknown> {
+): Promise<void> {
+	// Limit opisu to reguła serwera (schema create) — sprawdzany przed uploadem, by nie
+	// wgrać zdjęć i plików posta, który i tak wróci z 400.
+	const description = input.description ?? "";
+	if (description.length > MAX_DESCRIPTION_LENGTH) {
+		throw new UploadFlowError(
+			"create-post",
+			"http",
+			`Tekst posta jest za długi — limit to ${MAX_DESCRIPTION_LENGTH} znaków (wpisanych: ${description.length})`,
+		);
+	}
+
 	const cfImageIds =
 		input.files.length > 0
 			? await uploadImages(input.files, {
@@ -243,55 +257,45 @@ export async function createPost(
 	// Pliki (#243): upload do R2 przed create; metadane lecą w polu `files`.
 	const attachedFiles = await uploadPostFilesForCreate(input.postFiles ?? []);
 
+	const payload: CreatePostRequest = {
+		description: input.description || null,
+		cfImageIds,
+		videos: input.videos ?? [],
+		mentions: input.mentions,
+		poll: input.poll ?? null,
+		location: input.location ?? null,
+		files: attachedFiles.length > 0 ? attachedFiles : undefined,
+	};
+
+	// Krok create-post idzie przez uploadFetch (jak reszta pipeline'u): twardy timeout
+	// i tłumaczenie awarii sieci na polski komunikat zamiast „Load failed".
 	const res = await uploadFetch(
-		"/api/app/posts",
+		postsUrl,
 		{
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				description: input.description || null,
-				cfImageIds,
-				videos: input.videos ?? [],
-				mentions: input.mentions,
-				poll: input.poll ?? null,
-				location: input.location ?? null,
-				files: attachedFiles.length > 0 ? attachedFiles : undefined,
-			}),
+			body: JSON.stringify(payload),
 		},
 		"create-post",
 	);
 
-	if (res.status === 429) {
+	if (!res.ok) {
+		const body = (await res.json().catch(() => null)) as {
+			error?: unknown;
+			details?: { fieldErrors?: Record<string, string[]> };
+		} | null;
+		const fieldsText = Object.entries(body?.details?.fieldErrors ?? {})
+			.map(([field, errors]) => `${field}: ${(errors ?? []).join(", ")}`)
+			.join("; ");
+		const detail = [`HTTP ${res.status}`, fieldsText].filter(Boolean).join(" — ");
+
 		throw new UploadFlowError(
 			"create-post",
 			"http",
-			"Osiągnięto dzienny limit postów (50)",
-			"HTTP 429",
+			typeof body?.error === "string" ? body.error : "Nie udało się utworzyć posta",
+			detail,
 		);
 	}
-	if (!res.ok) {
-		// Serwer mówi konkretnie CZEMU odrzucił (np. "Validation failed" + pole) —
-		// przepuszczamy jego przyczynę do komunikatu/szczegółów (issue #135).
-		const body = (await res.json().catch(() => null)) as {
-			error?: string;
-			details?: { fieldErrors?: Record<string, string[]> };
-		} | null;
-		const fieldErrors = body?.details?.fieldErrors ?? {};
-		const fieldsText = Object.entries(fieldErrors)
-			.map(([field, errors]) => `${field}: ${(errors ?? []).join(", ")}`)
-			.join("; ");
-		const detail = [`HTTP ${res.status}`, body?.error, fieldsText].filter(Boolean).join(" — ");
-
-		// Znane przypadki walidacji tłumaczymy na konkretny polski komunikat.
-		let message = "Nie udało się utworzyć posta";
-		if (fieldErrors.description?.some((e) => e.includes("2000"))) {
-			message = `Tekst posta jest za długi — limit to 2000 znaków (wpisanych: ${input.description?.length ?? "?"})`;
-		}
-
-		throw new UploadFlowError("create-post", "http", message, detail);
-	}
-
-	return res.json();
 }
 
 export interface UsePublishPostResult {
@@ -299,7 +303,7 @@ export interface UsePublishPostResult {
 	isPending: boolean;
 	/** Postęp uploadu wideo („Wideo 1/2 — 45%") — null gdy poza fazą uploadu. */
 	uploadProgress: VideoPublishProgress | null;
-	/** Postęp uploadu zdjęć z realnych bajtów („Zdjęcie i/N — x%") — issue #203. */
+	/** Postęp uploadu zdjęć z realnych bajtów („Zdjęcie i/N — x") — issue #203. */
 	imageProgress: ImageUploadProgress | null;
 	/**
 	 * Upload zdjęcia trwa dłużej niż 7 s (issue #199) — UI pokazuje ostrzeżenie

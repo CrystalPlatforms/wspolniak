@@ -3,8 +3,7 @@
 // Brak timestampu = „nic nie widziane" → kropka świeci (nagłośnienie sekcji)
 // i gaśnie po markAlbumsSeen(). Kropka porównuje createdAt z GET /albums/newest.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import {
 	getAlbumsSeenAtMs,
 	markAlbumsSeen,
@@ -25,22 +24,29 @@ function DotProbe() {
 
 function renderProbe() {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	return render(
+	const view = render(
 		<QueryClientProvider client={queryClient}>
 			<DotProbe />
 		</QueryClientProvider>,
 	);
+	return { ...view, queryClient };
 }
 
-function mockNewestApi(createdAt: string | null) {
+function jsonResponse(payload: unknown, status = 200): Response {
+	return new Response(JSON.stringify(payload), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	});
+}
+
+function mockNewestApi(createdAt: string | null, status = 200) {
 	return vi.fn().mockImplementation((url: string) => {
 		if (url.includes("/api/app/albums/newest")) {
-			return Promise.resolve({
-				ok: true,
-				json: () => Promise.resolve({ data: { createdAt } }),
-			});
+			return Promise.resolve(
+				jsonResponse(status === 200 ? { data: { createdAt } } : { error: "x" }, status),
+			);
 		}
-		return Promise.resolve({ ok: true, json: () => Promise.resolve({ data: null }) });
+		return Promise.resolve(jsonResponse({ data: null }));
 	});
 }
 
@@ -78,7 +84,9 @@ describe("useAlbumsNewDot (F7 #176)", () => {
 		await waitFor(() => {
 			expect(screen.getByTestId("dot").textContent).toBe("dot");
 		});
-		markAlbumsSeen();
+		act(() => {
+			markAlbumsSeen();
+		});
 		await waitFor(() => {
 			expect(screen.getByTestId("dot").textContent).toBe("none");
 		});
@@ -91,5 +99,17 @@ describe("useAlbumsNewDot (F7 #176)", () => {
 		await waitFor(() => {
 			expect(screen.getByTestId("dot").textContent).toBe("none");
 		});
+	});
+
+	it("treats a failed newest-album request as no data instead of a query error", async () => {
+		vi.stubGlobal("fetch", mockNewestApi("2026-08-28T10:00:00.000Z", 500));
+		const { queryClient } = renderProbe();
+
+		await waitFor(() => {
+			const [query] = queryClient.getQueryCache().getAll();
+			expect(query?.state.status).toBe("success");
+			expect(query?.state.data).toBeNull();
+		});
+		expect(screen.getByTestId("dot").textContent).toBe("none");
 	});
 });

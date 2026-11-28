@@ -221,7 +221,6 @@ describe("GET /api/app/albums", () => {
 				title: "Nowszy",
 				creatorId: "u1",
 				photoCount: 2,
-				videoCount: 0,
 				coverImageId: "cf-1",
 			},
 			{
@@ -229,7 +228,6 @@ describe("GET /api/app/albums", () => {
 				title: "Starszy",
 				creatorId: "u1",
 				photoCount: 1,
-				videoCount: 0,
 				coverImageId: "cf-3",
 			},
 		]);
@@ -279,7 +277,6 @@ describe("GET /api/app/albums/:id", () => {
 					kind: "own_image",
 					ref: "cf-1",
 					createdAt: now,
-					video: null,
 				},
 				{
 					id: "item-2",
@@ -287,7 +284,6 @@ describe("GET /api/app/albums/:id", () => {
 					kind: "own_image",
 					ref: "cf-2",
 					createdAt: now,
-					video: null,
 				},
 			],
 		});
@@ -472,7 +468,7 @@ describe("POST /api/app/albums/:id/items", () => {
 			authedRequest({
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ kind: "video", refs: ["yt-1"] }),
+				body: JSON.stringify({ kind: "own_image", refs: ["cf-own-1"] }),
 			}),
 			env,
 		);
@@ -480,8 +476,8 @@ describe("POST /api/app/albums/:id/items", () => {
 		expect(res.status).toBe(201);
 		expect(mockAddAlbumItems).toHaveBeenCalledWith({
 			albumId: "album-1",
-			kind: "video",
-			refs: ["yt-1"],
+			kind: "own_image",
+			refs: ["cf-own-1"],
 		});
 	});
 
@@ -499,6 +495,7 @@ describe("POST /api/app/albums/:id/items", () => {
 
 		for (const body of [
 			{ kind: "hologram", refs: ["cf-9"] },
+			{ kind: "video", refs: ["yt-1"] },
 			{ kind: "post_photo", refs: [] },
 		]) {
 			const res = await api.request(
@@ -518,10 +515,10 @@ describe("POST /api/app/albums/:id/items", () => {
 
 // Założenia kontraktu (#173):
 // - PATCH: 404 brak albumu, 403 nie-twórca i nie-admin, 400 złe dane (tytuł
-//   pusty/>100, brak obu pól); okładka musi być ZDJĘCIEM z TEGO albumu.
+//   pusty/>100, brak obu pól); okładka musi być elementem z TEGO albumu.
 // - DELETE /:id: CF Images czyszczone PRZED bazą; response = id + deletedImageIds
-//   (tylko own_image). Pożyczone post_photo/video nigdy nie trafiają do czyszczenia.
-// - DELETE /:id/items/:itemId: usuwa element, źródło (post/wideo) nietknięte.
+//   (tylko own_image). Pożyczone post_photo nigdy nie trafiają do czyszczenia.
+// - DELETE /:id/items/:itemId: usuwa element, źródło (post) nietknięte.
 describe("PATCH /api/app/albums/:id", () => {
 	const creatorDetail = {
 		id: "album-1",
@@ -536,15 +533,13 @@ describe("PATCH /api/app/albums/:id", () => {
 				kind: "own_image",
 				ref: "cf-1",
 				createdAt: now,
-				video: null,
 			},
 			{
 				id: "item-2",
 				albumId: "album-1",
-				kind: "video",
-				ref: "yt-1",
+				kind: "post_photo",
+				ref: "cf-2",
 				createdAt: now,
-				video: null,
 			},
 		],
 	};
@@ -611,8 +606,15 @@ describe("PATCH /api/app/albums/:id", () => {
 		expect(json.data.title).toBe("Wakacje");
 	});
 
-	it("rejects a video cover with 400", async () => {
+	it("accepts a borrowed post photo as the cover", async () => {
 		mockGetAlbumById.mockResolvedValue(creatorDetail);
+		mockSetAlbumCover.mockResolvedValue({
+			id: "album-1",
+			creatorId: "u1",
+			title: "Wakacje",
+			coverItemId: "item-2",
+			createdAt: now,
+		});
 
 		const api = createApi();
 		const res = await api.request(
@@ -625,8 +627,8 @@ describe("PATCH /api/app/albums/:id", () => {
 			env,
 		);
 
-		expect(res.status).toBe(400);
-		expect(mockSetAlbumCover).not.toHaveBeenCalled();
+		expect(res.status).toBe(200);
+		expect(mockSetAlbumCover).toHaveBeenCalledWith("album-1", "item-2");
 	});
 
 	it("rejects a cover pointing outside the album with 400", async () => {
@@ -736,7 +738,6 @@ describe("DELETE /api/app/albums/:id", () => {
 		kind: "own_image",
 		ref: "cf-own-1",
 		createdAt: now,
-		video: null,
 	};
 	const borrowedPhoto = {
 		id: "item-2",
@@ -744,15 +745,6 @@ describe("DELETE /api/app/albums/:id", () => {
 		kind: "post_photo",
 		ref: "cf-post-1",
 		createdAt: now,
-		video: null,
-	};
-	const borrowedVideo = {
-		id: "item-3",
-		kind: "video",
-		albumId: "album-1",
-		ref: "yt-1",
-		createdAt: now,
-		video: null,
 	};
 	const detail = {
 		id: "album-1",
@@ -760,7 +752,7 @@ describe("DELETE /api/app/albums/:id", () => {
 		title: "Wakacje",
 		coverItemId: null,
 		createdAt: now,
-		items: [ownPhoto, borrowedPhoto, borrowedVideo],
+		items: [ownPhoto, borrowedPhoto],
 	};
 
 	beforeEach(() => {
@@ -780,7 +772,7 @@ describe("DELETE /api/app/albums/:id", () => {
 		);
 
 		expect(res.status).toBe(200);
-		// CF najpierw, dopiero potem baza (wzorzec z usuwania wideo: YT → Neon).
+		// Zasób zewnętrzny (CF) najpierw, dopiero potem baza — awaria CF nie zostawia leaku.
 		expect(mockDeleteCfImages).toHaveBeenCalledTimes(1);
 		expect(mockDeleteCfImages).toHaveBeenCalledWith(
 			{ accountId: "account-1", apiToken: "token-1" },
@@ -855,7 +847,6 @@ describe("DELETE /api/app/albums/:id/items/:itemId", () => {
 				kind: "post_photo",
 				ref: "cf-post-1",
 				createdAt: now,
-				video: null,
 			},
 		],
 	};
@@ -992,7 +983,6 @@ describe("GET /api/app/albums/:id/photos.zip (F6 #175)", () => {
 				kind: "own_image",
 				ref: "cf-1",
 				createdAt: now,
-				video: null,
 			},
 			{
 				id: "item-2",
@@ -1000,7 +990,6 @@ describe("GET /api/app/albums/:id/photos.zip (F6 #175)", () => {
 				kind: "post_photo",
 				ref: "cf-2",
 				createdAt: now,
-				video: null,
 			},
 		],
 	};
@@ -1053,34 +1042,12 @@ describe("GET /api/app/albums/:id/photos.zip (F6 #175)", () => {
 	});
 
 	it("returns 404 when the album has no photos", async () => {
-		mockGetAlbumById.mockResolvedValue({
-			...zipDetail,
-			items: [
-				{ id: "v", albumId: "album-1", kind: "video", ref: "yt-1", createdAt: now, video: null },
-			],
-		});
+		mockGetAlbumById.mockResolvedValue({ ...zipDetail, items: [] });
 
 		const api = createApi();
 		const res = await api.request("/api/app/albums/album-1/photos.zip", authedRequest(), env);
 
 		expect(res.status).toBe(404);
-	});
-});
-
-// Video v2 (#194): endpoint videos.html zniknął — UI nigdy nie buduje tego URL
-// (item.video jest zawsze null), więc trasa nie jest już rejestrowana.
-describe("GET /api/app/albums/:id/videos.html — usunięty (#194)", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-		authedUser();
-	});
-
-	it("zwraca 404 z domyślnego not-found Hono, bez odczytu albumu", async () => {
-		const api = createApi();
-		const res = await api.request("/api/app/albums/album-2/videos.html", authedRequest(), env);
-
-		expect(res.status).toBe(404);
-		expect(mockGetAlbumById).not.toHaveBeenCalled();
 	});
 });
 

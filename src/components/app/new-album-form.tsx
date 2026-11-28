@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { IconArrowLeft, IconPhotoPlus, IconX } from "@tabler/icons-react";
 import { useRef, useState } from "react";
-import { ComposerVideoPicker, type PendingVideo } from "@/components/app/composer-video-picker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,43 +8,27 @@ import { Label } from "@/components/ui/label";
 import { Loader } from "@/components/ui/loader";
 import { cn } from "@/lib/utils";
 
-/** Postęp wgrywania wideo przy publikacji albumu — label „Wideo 1/2 — 45%". */
-export interface AlbumVideoProgress {
-	videoIndex: number;
-	total: number;
-	percent: number;
-}
-
 export interface NewAlbumSubmitData {
 	title: string;
 	files: File[];
-	pendingVideos: { file: File; title: string }[];
 }
 
 interface NewAlbumFormProps {
 	onSubmit: (data: NewAlbumSubmitData) => void;
 	isSubmitting: boolean;
-	uploadProgress?: AlbumVideoProgress | null;
 	onBack?: () => void;
 }
 
 /**
- * Reviza #187: tworzenie albumu jako PODSTRONA zamiast dialogu — układ
+ * Tworzenie albumu jako PODSTRONA zamiast dialogu (reviza #187) — układ
  * wzorowany na kompozytorze posta (/app/new): nagłówek ze strzałką, mniejszy
- * input tytułu, przyciski wyboru plików z ikonami, podglądy zdjęć i picker
- * wideo (upload → YouTube). Bez formatowania i bez wspomnień — album ma
- * tylko tytuł.
+ * input tytułu, przycisk wyboru plików z ikoną i podglądy zdjęć. Bez
+ * formatowania i bez wspomnień — album ma tylko tytuł.
  */
-export function NewAlbumForm({
-	onSubmit,
-	isSubmitting,
-	uploadProgress = null,
-	onBack,
-}: NewAlbumFormProps) {
+export function NewAlbumForm({ onSubmit, isSubmitting, onBack }: NewAlbumFormProps) {
 	const [title, setTitle] = useState("");
 	const [files, setFiles] = useState<File[]>([]);
 	const [previews, setPreviews] = useState<string[]>([]);
-	const [pendingVideos, setPendingVideos] = useState<PendingVideo[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const imageInputRef = useRef<HTMLInputElement>(null);
 
@@ -70,26 +53,13 @@ export function NewAlbumForm({
 			setError("Podaj tytuł albumu");
 			return;
 		}
-		if (files.length === 0 && pendingVideos.length === 0) {
-			setError("Dodaj co najmniej jedno zdjęcie albo wideo");
+		if (files.length === 0) {
+			setError("Dodaj co najmniej jedno zdjęcie");
 			return;
 		}
 		setError(null);
-		onSubmit({
-			title: title.trim(),
-			files,
-			pendingVideos: pendingVideos.map(({ file, title: videoTitle }) => ({
-				file,
-				title: videoTitle,
-			})),
-		});
+		onSubmit({ title: title.trim(), files });
 	}
-
-	const submitLabel = isSubmitting
-		? uploadProgress
-			? `Wgrywanie wideo ${uploadProgress.videoIndex + 1}/${uploadProgress.total} — ${uploadProgress.percent}%`
-			: "Tworzenie..."
-		: "Utwórz";
 
 	return (
 		<form onSubmit={handleSubmit} className="space-y-4">
@@ -133,19 +103,16 @@ export function NewAlbumForm({
 					onChange={(e) => handleFilesChange(e.target.files)}
 					className="hidden"
 				/>
-				<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start">
-					<Button
-						type="button"
-						variant="outline"
-						className="h-11 w-full sm:h-9"
-						onClick={() => imageInputRef.current?.click()}
-						title={files.length > 0 ? `${files.length} zdjęć` : "Dodaj zdjęcia"}
-					>
-						<IconPhotoPlus className="h-5 w-5" aria-hidden="true" />
-						Dodaj zdjęcia {files.length > 0 ? `(${files.length})` : ""}
-					</Button>
-					<ComposerVideoPicker videos={pendingVideos} onChange={setPendingVideos} />
-				</div>
+				<Button
+					type="button"
+					variant="outline"
+					className="h-11 w-full sm:h-9"
+					onClick={() => imageInputRef.current?.click()}
+					title={files.length > 0 ? `${files.length} zdjęć` : "Dodaj zdjęcia"}
+				>
+					<IconPhotoPlus className="h-5 w-5" aria-hidden="true" />
+					Dodaj zdjęcia {files.length > 0 ? `(${files.length})` : ""}
+				</Button>
 
 				{previews.length > 0 && (
 					<div className="mt-3 grid max-h-64 grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
@@ -183,7 +150,7 @@ export function NewAlbumForm({
 				disabled={!title.trim() || isSubmitting}
 			>
 				{isSubmitting && <Loader loading size={4} color="#FFFFFF" className="relative mr-2" />}
-				<span className="relative">{submitLabel}</span>
+				<span className="relative">{isSubmitting ? "Tworzenie..." : "Utwórz"}</span>
 			</Button>
 		</form>
 	);

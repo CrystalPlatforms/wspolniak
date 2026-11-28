@@ -87,6 +87,7 @@
 		"@biomejs/biome": "2.4.4",
 		"@cloudflare/vite-plugin": "^1.51.0",
 		"@dotenvx/dotenvx": "^1.75.1",
+		"@electric-sql/pglite": "^0.6.0",
 		"@semantic-release/changelog": "^6.0.3",
 		"@semantic-release/git": "^10.0.1",
 		"@semantic-release/npm": "^13.2.0",
@@ -111,7 +112,6 @@
 		"typescript": "^5.9.3",
 		"vite": "7.1.2",
 		"vitest": "^4.1.10",
-		"web-vitals": "^4.2.4",
 		"wrangler": "^4.119.0"
 	}
 }

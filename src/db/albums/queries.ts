@@ -10,15 +10,13 @@ import { albumItems, albums } from "./table";
 export type Album = InferSelectModel<typeof albums>;
 export type AlbumItem = InferSelectModel<typeof albumItems>;
 
-/** Kafelek listy albumów — okładka + tytuł + liczniki per kind (#172). */
+/** Kafelek listy albumów — okładka + tytuł + licznik zdjęć (#172). */
 export interface AlbumTile {
 	id: string;
 	title: string;
 	/** Twórca — UI pokazuje menu „⋯" tylko twórcy/adminowi (#173). */
 	creatorId: string;
 	photoCount: number;
-	/** #172: liczba pożyczonych wideo (UI chowa przy 0). */
-	videoCount: number;
 	coverImageId: string | null;
 }
 
@@ -63,11 +61,11 @@ export async function createAlbum(input: CreateAlbumInput): Promise<CreateAlbumR
 }
 
 /**
- * Dokłada elementy do istniejącego albumu (#171): pożyczone zdjęcia z postów,
- * pożyczone wideo (#172) i własne zdjęcia z akcji „Dodaj zdjęcia". Kolejność
- * jak w createAlbum: created_at = wspólna baza + i ms. Kolizja z unikalnym
- * (album, kind, ref) jest CICHO pomijana (onConflictDoNothing) — dodanie tego
- * samego elementu drugi raz jest no-opem, nie błędem.
+ * Dokłada elementy do istniejącego albumu (#171): pożyczone zdjęcia z postów
+ * i własne zdjęcia z akcji „Dodaj zdjęcia". Kolejność jak w createAlbum:
+ * created_at = wspólna baza + i ms. Kolizja z unikalnym (album, kind, ref)
+ * jest CICHO pomijana (onConflictDoNothing) — dodanie tego samego elementu
+ * drugi raz jest no-opem, nie błędem.
  *
  * Twardy limit 500 elementów/album (#173): liczony PRZED insertem —
  * przekroczenie rzuca AppError mapowane przez API na czytelny błąd.
@@ -137,9 +135,9 @@ export async function getNewestAlbumCreatedAt(): Promise<Date | null> {
 
 /**
  * Kafelki albumów newest-first (created_at DESC): okładka = ręcznie wybrana
- * (#173) albo — gdy brak wyboru — pierwsze zdjęcie w kolejności dodawania
- * (PRD: wideo nie może być okładką). Liczniki w aplikacji — skala rodzinna,
- * jeden batch elementów wystarcza (deep module).
+ * (#173) albo — gdy brak wyboru — pierwsze zdjęcie w kolejności dodawania.
+ * Liczniki w aplikacji — skala rodzinna, jeden batch elementów wystarcza
+ * (deep module).
  */
 export async function listAlbums(): Promise<AlbumTile[]> {
 	const db = getDb();
@@ -159,16 +157,11 @@ export async function listAlbums(): Promise<AlbumTile[]> {
 		.orderBy(asc(albumItems.createdAt));
 
 	const photoCounts = new Map<string, number>();
-	const videoCounts = new Map<string, number>();
 	/** Pierwsze zdjęcie albumu (fallback okładki) — albumId → cfImageId. */
 	const firstPhotos = new Map<string, string>();
 	/** Zdjęcia po id elementu (rozwiązanie ręcznej okładki #173). */
 	const photoRefsByItemId = new Map<string, string>();
 	for (const item of itemRows) {
-		if (item.kind === "video") {
-			videoCounts.set(item.albumId, (videoCounts.get(item.albumId) ?? 0) + 1);
-			continue;
-		}
 		photoCounts.set(item.albumId, (photoCounts.get(item.albumId) ?? 0) + 1);
 		photoRefsByItemId.set(item.id, item.ref);
 		if (!firstPhotos.has(item.albumId)) firstPhotos.set(item.albumId, item.ref);
@@ -179,7 +172,6 @@ export async function listAlbums(): Promise<AlbumTile[]> {
 		title: a.title,
 		creatorId: a.creatorId,
 		photoCount: photoCounts.get(a.id) ?? 0,
-		videoCount: videoCounts.get(a.id) ?? 0,
 		// Wybrany element zniknął (np. kaskada przed czyszczeniem okładki) → fallback.
 		coverImageId:
 			(a.coverItemId ? photoRefsByItemId.get(a.coverItemId) : undefined) ??
@@ -188,23 +180,14 @@ export async function listAlbums(): Promise<AlbumTile[]> {
 	}));
 }
 
-/** Element albumu (dawniej enrich wideo #172; Video v2 #194 — patrz niżej). */
-export interface AlbumItemWithVideo extends AlbumItem {
-	/**
-	 * Video v2 (#194): biblioteka wideo zniknęła, a wiersze `album_items` ze
-	 * `kind = "video"` czyści migracja — enrich nie ma źródła. Pole zostaje
-	 * w kształcie DTO (zawsze `null`) dla zgodności UI.
-	 */
-	video: null;
-}
+/** Album z elementami w kolejności dodawania (created_at ASC). */
+export type AlbumWithItems = Album & { items: AlbumItem[] };
 
 /**
  * Szczegóły albumu + elementy w kolejności dodawania (created_at ASC).
  * Zwraca null, gdy album nie istnieje (API mapuje na 404).
  */
-export async function getAlbumById(
-	id: string,
-): Promise<(Album & { items: AlbumItemWithVideo[] }) | null> {
+export async function getAlbumById(id: string): Promise<AlbumWithItems | null> {
 	const db = getDb();
 
 	const albumRows = await db.select().from(albums).where(eq(albums.id, id)).limit(1);
@@ -217,13 +200,7 @@ export async function getAlbumById(
 		.where(eq(albumItems.albumId, id))
 		.orderBy(asc(albumItems.createdAt));
 
-	return {
-		...album,
-		items: items.map((item) => ({
-			...item,
-			video: null,
-		})),
-	};
+	return { ...album, items };
 }
 
 /** Zmienia nazwę albumu (#173). null = album nie istnieje. */
@@ -251,7 +228,7 @@ export async function setAlbumCover(albumId: string, itemId: string): Promise<Al
 }
 
 /**
- * Usuwa element z albumu (#173): źródło (post/wideo/własne zdjęcie) pozostaje
+ * Usuwa element z albumu (#173): źródło (post/własne zdjęcie) pozostaje
  * nietknięte — brak FK, usuwamy tylko wiersz `album_items`. Jeśli usuwany
  * element był okładką, czyścimy wskaźnik (WHERE chroni przed wyścigiem
  * z równoległym setAlbumCover) → wraca domyślna okładka (pierwsze zdjęcie).
@@ -277,8 +254,8 @@ export async function removeAlbumItem(albumId: string, itemId: string): Promise<
 
 /**
  * Usuwa cały album (#173). Zwraca listę cfImageId zdjęć WŁASNYCH (kind =
- * "own_image") do wyczyszczenia z Cloudflare Images — pożyczone (post_photo,
- * video) NIGDY tu nie trafiają, więc usuwanie albumu nie rusza feedu.
+ * "own_image") do wyczyszczenia z Cloudflare Images — pożyczone (post_photo)
+ * NIGDY tu nie trafiają, więc usuwanie albumu nie rusza feedu.
  * null = album nie istniał.
  */
 export async function deleteAlbum(albumId: string): Promise<string[] | null> {
@@ -306,9 +283,9 @@ export async function deleteAlbum(albumId: string): Promise<string[] | null> {
 
 /**
  * Kaskada F5 (#174): usuwa z WSZYSTKICH albumów elementy wskazujące na usunięte
- * źródła — refs to cfImageId zdjęć z posta (kind = "post_photo") albo id wiersza
- * wideo (kind = "video"). Czyści też ręczne okładki wskazujące na usunięte
- * elementy (fallback na pierwsze zdjęcie). Zwraca liczbę usuniętych elementów.
+ * źródła — refs to cfImageId zdjęć z usuniętego posta (kind = "post_photo").
+ * Czyści też ręczne okładki wskazujące na usunięte elementy (fallback na pierwsze
+ * zdjęcie). Zwraca liczbę usuniętych elementów.
  */
 export async function deleteAlbumItemsByRefs(input: {
 	kind: AlbumItemKind;

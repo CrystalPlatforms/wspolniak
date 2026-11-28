@@ -4,7 +4,6 @@
 // żyje tutaj. Czysty kompozytor tekstu jest eksportowany osobno (testowalny).
 
 import { notifyNewPost } from "@/core/notify";
-import { buildPushDeps } from "@/core/push-deps";
 import {
 	type CalendarEvent,
 	claimReminder,
@@ -36,24 +35,6 @@ export function composeWeekBeforeText(event: CalendarEventText): string {
 }
 
 /**
- * Po utworzeniu posta kalendarza planuje push do rodziny w tle (waitUntil) — nie
- * blokuje zakończenia biegu crona. Admin (autor) nie dostaje powiadomienia, bo
- * getActiveSubscriptions(authorId) go wyklucza. Gdy VAPID nieskonfigurowany
- * (buildPushDeps → null), push jest pomijany, ale post istnieje.
- */
-function schedulePostPush(
-	env: Env,
-	ctx: ExecutionContext,
-	authorId: string,
-	authorName: string,
-	postId: string,
-): void {
-	const pushDeps = buildPushDeps(env, postId, "post");
-	if (!pushDeps) return;
-	ctx.waitUntil(notifyNewPost(pushDeps, authorId, authorName, postId));
-}
-
-/**
  * Przetwarza jeden koszyk przypomnień: dla każdego wydarzenia atomowo zgłasza
  * roszczenie (claimReminder) i — gdy się uda — tworzy post od admina, a po jego
  * utworzeniu odpala (jeśli podano) powiadomienie push. Błędy per wydarzenie izolowane
@@ -81,7 +62,8 @@ async function processBasket(
  * Bieg crona kalendarza. Dla bieżącej daty w strefie Europe/Warsaw przetwarza dwa
  * koszyki: D-0 ("Dzisiaj") oraz D-7 ("Za tydzień" — dziś + 7 dni, z przełomem roku).
  * Brak aktywnego admina → pominięcie bez awarii. Gdy przekazano env+ctx, po utworzeniu
- * każdego posta odpalany jest push do rodziny w tle (waitUntil).
+ * każdego posta odpalany jest push do rodziny w tle (waitUntil) — admin jako autor
+ * nie dostaje powiadomienia o własnym poście, a bez VAPID w env push jest pomijany.
  *
  * @param now chwila UTC; wstrzykiwana dla testów (domyślnie teraz).
  * @param env powiązania Workera (VAPID itd.); bez env push jest pomijany.
@@ -100,7 +82,14 @@ export async function runCalendarJob(
 
 	const notify =
 		env && ctx
-			? (postId: string) => schedulePostPush(env, ctx, adminUser.id, adminUser.name, postId)
+			? (postId: string) =>
+					ctx.waitUntil(
+						notifyNewPost(env, {
+							postId,
+							authorId: adminUser.id,
+							authorName: adminUser.name,
+						}),
+					)
 			: undefined;
 
 	const todayEvents = await findEventsByDayMonth(date.day, date.month);

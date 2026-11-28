@@ -10,14 +10,17 @@
  * - CommentItem zamockowany — testujemy sekcję, nie wnętrza elementu.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import type { CommentWithAuthor } from "./comment-section";
+import { type CommentThread, commentKeys } from "@/api/comments";
 import { CommentSection, commentsQueryOptions } from "./comment-section";
 
 vi.mock("@/components/app/comment-item", () => ({
-	CommentItem: ({ comment }: { comment: CommentWithAuthor }) => (
-		<div data-testid="comment-item">{comment.body}</div>
+	CommentItem: ({ comment }: { comment: CommentThread }) => (
+		<div data-testid="comment-item">
+			<span>{comment.author.name}</span>
+			{comment.body}
+		</div>
 	),
 }));
 
@@ -28,7 +31,7 @@ function createWrapper() {
 	};
 }
 
-function makeComment(id: string, body: string): CommentWithAuthor {
+function makeComment(id: string, body: string): CommentThread {
 	return {
 		id,
 		postId: "p1",
@@ -62,7 +65,13 @@ afterEach(() => {
 describe("CommentSection — choreografia widoku posta (#147)", () => {
 	it("reveal=false: szkielety linii zamiast listy i formularza", () => {
 		render(
-			<CommentSection postId="p1" currentUserId="u1" currentUserRole="member" reveal={false} />,
+			<CommentSection
+				postId="p1"
+				currentUserId="u1"
+				currentUserName="Ania"
+				currentUserRole="member"
+				reveal={false}
+			/>,
 			{ wrapper: createWrapper() },
 		);
 
@@ -72,9 +81,15 @@ describe("CommentSection — choreografia widoku posta (#147)", () => {
 	});
 
 	it("default (reveal=true): lista komentarzy z licznikiem + formularz", async () => {
-		render(<CommentSection postId="p1" currentUserId="u1" currentUserRole="member" />, {
-			wrapper: createWrapper(),
-		});
+		render(
+			<CommentSection
+				postId="p1"
+				currentUserId="u1"
+				currentUserName="Ania"
+				currentUserRole="member"
+			/>,
+			{ wrapper: createWrapper() },
+		);
 
 		expect(await screen.findByText("Komentarze (2)")).toBeTruthy();
 		expect(screen.getAllByTestId("comment-item")).toHaveLength(2);
@@ -82,6 +97,37 @@ describe("CommentSection — choreografia widoku posta (#147)", () => {
 	});
 
 	it("commentsQueryOptions: stały klucz współdzielony ze stroną posta", () => {
-		expect(commentsQueryOptions("p1").queryKey).toEqual(["comments", "p1"]);
+		expect(commentsQueryOptions("p1").queryKey).toEqual(commentKeys.list("p1"));
+	});
+
+	it("optymistyczny komentarz pokazuje od razu imię zalogowanego autora, zanim odpowie serwer", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn((_url: string, init?: RequestInit) =>
+				init?.method === "POST"
+					? new Promise(() => {})
+					: Promise.resolve({ ok: true, json: () => Promise.resolve({ data: comments }) }),
+			),
+		);
+		render(
+			<CommentSection
+				postId="p1"
+				currentUserId="u1"
+				currentUserName="Ania"
+				currentUserRole="member"
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		await screen.findByText("Komentarze (2)");
+
+		fireEvent.change(screen.getByPlaceholderText(/napisz komentarz/i), {
+			target: { value: "Cześć!" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: /skomentuj/i }));
+
+		// onMutate (anulowanie zapytania → wpis do cache) leci asynchronicznie po kliku.
+		await waitFor(() => expect(screen.getAllByTestId("comment-item")).toHaveLength(3));
+		const optimistic = screen.getAllByTestId("comment-item")[2];
+		expect(optimistic?.textContent).toBe("AniaCześć!");
 	});
 });

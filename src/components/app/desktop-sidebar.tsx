@@ -17,9 +17,9 @@ import {
 	IconSearchFilled,
 } from "@tabler/icons-react";
 import { Link, useLocation } from "@tanstack/react-router";
+import { useAlbumsNewDot } from "@/components/app/albums-seen";
 import { useTheme } from "@/components/theme/theme-provider";
 import { Button } from "@/components/ui/button";
-import { useAlbumsNewDot } from "@/core/albums-seen";
 import { useBootReveal } from "@/core/boot-splash";
 import { cn } from "@/lib/utils";
 

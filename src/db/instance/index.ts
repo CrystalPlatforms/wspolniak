@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+export { DEFAULT_MAINTENANCE_CONFIG } from "./defaults";
 export type {
 	MaintenanceConfig,
 	MaintenanceUpdate,
@@ -10,7 +11,6 @@ export type {
 export {
 	clearYoutubeConnection,
 	completeSetup,
-	DEFAULT_MAINTENANCE_CONFIG,
 	getMaintenanceConfig,
 	getShareCode,
 	getYoutubeConnection,

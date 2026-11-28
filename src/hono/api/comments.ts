@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { canDeleteComment, canEditComment } from "@/core/authorization";
+import { AppError } from "@/core/errors";
 import { notifyMentions, notifyNewComment } from "@/core/notify";
-import { buildPushDeps } from "@/core/push-deps";
 import {
+	type Comment,
 	countRepliesByComment,
 	createComment,
 	createReply,
@@ -20,6 +21,13 @@ import { forbidden, orNotFound, parseJson } from "@/hono/http";
 
 const commentsEndpoint = createAuthedApi();
 
+/** Komentarz z `:commentId` musi istnieć i należeć do posta `:postId` — cudzy traktowany jak brak. */
+async function getPostComment(postId: string, commentId: string): Promise<Comment> {
+	const comment = await orNotFound(getCommentById(commentId));
+	if (comment.postId !== postId) throw new AppError("Not found", 404);
+	return comment;
+}
+
 commentsEndpoint.get("/:postId/comments", async (c) => {
 	const postId = c.req.param("postId");
 	await orNotFound(getPostById(postId));
@@ -34,11 +42,7 @@ commentsEndpoint.post("/:postId/comments/:commentId/replies", async (c) => {
 	const commentId = c.req.param("commentId");
 
 	await orNotFound(getPostById(postId));
-
-	const parent = await orNotFound(getCommentById(commentId));
-	if (parent.postId !== postId) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const parent = await getPostComment(postId, commentId);
 
 	// Płaskie wątki: brak reply-na-reply (parent musi być komentarzem głównym).
 	if (parent.parentId !== null) {
@@ -72,12 +76,13 @@ commentsEndpoint.post("/:postId/comments/:commentId/replies", async (c) => {
 	const mentionUserIds = data.mentions.map((m) => m.userId);
 	if (mentionUserIds.length > 0) {
 		await createMentions({ postId, commentId: reply.id, userIds: mentionUserIds });
-	}
-
-	const pushDeps = buildPushDeps(c.env, postId, "mention");
-	if (pushDeps && mentionUserIds.length > 0) {
 		c.executionCtx.waitUntil(
-			notifyMentions(pushDeps, user.userId, user.name, mentionUserIds, postId),
+			notifyMentions(c.env, {
+				postId,
+				actorId: user.userId,
+				actorName: user.name,
+				userIds: mentionUserIds,
+			}),
 		);
 	}
 
@@ -101,20 +106,25 @@ commentsEndpoint.post("/:postId/comments", async (c) => {
 	const mentionUserIds = data.mentions.map((m) => m.userId);
 	if (mentionUserIds.length > 0) {
 		await createMentions({ postId, commentId: comment.id, userIds: mentionUserIds });
+		c.executionCtx.waitUntil(
+			notifyMentions(c.env, {
+				postId,
+				actorId: user.userId,
+				actorName: user.name,
+				userIds: mentionUserIds,
+			}),
+		);
 	}
 
-	const snippet = data.body.slice(0, 100);
-	const pushDeps = buildPushDeps(c.env, postId, "comment");
-	if (pushDeps) {
-		c.executionCtx.waitUntil(
-			notifyNewComment(pushDeps, user.userId, user.name, post.authorId, postId, snippet),
-		);
-		if (mentionUserIds.length > 0) {
-			c.executionCtx.waitUntil(
-				notifyMentions(pushDeps, user.userId, user.name, mentionUserIds, postId),
-			);
-		}
-	}
+	c.executionCtx.waitUntil(
+		notifyNewComment(c.env, {
+			postId,
+			postAuthorId: post.authorId,
+			authorId: user.userId,
+			authorName: user.name,
+			snippet: data.body.slice(0, 100),
+		}),
+	);
 
 	return c.json({ data: comment }, 201);
 });
@@ -123,7 +133,7 @@ commentsEndpoint.patch("/:postId/comments/:commentId", async (c) => {
 	const user = c.get("user");
 	const data = await parseJson(c, updateCommentSchema);
 
-	const comment = await orNotFound(getCommentById(c.req.param("commentId")));
+	const comment = await getPostComment(c.req.param("postId"), c.req.param("commentId"));
 
 	if (!canEditComment(user, comment)) {
 		throw forbidden();
@@ -136,7 +146,7 @@ commentsEndpoint.patch("/:postId/comments/:commentId", async (c) => {
 commentsEndpoint.delete("/:postId/comments/:commentId", async (c) => {
 	const user = c.get("user");
 
-	const comment = await orNotFound(getCommentById(c.req.param("commentId")));
+	const comment = await getPostComment(c.req.param("postId"), c.req.param("commentId"));
 
 	if (!canDeleteComment(user, comment)) {
 		throw forbidden();

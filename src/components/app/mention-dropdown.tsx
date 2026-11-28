@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { fetchMembers } from "@/api/users";
+import type { MemberOption } from "@/db/identity/queries";
 
-export interface MemberOption {
-	id: string;
-	name: string;
-}
+export type { MemberOption };
 
 /**
  * Pobiera członków instancji pod aktywny query mentionów (ciąg po `@`).
@@ -20,18 +19,15 @@ export function useMentionUsers(query: string | null): MemberOption[] {
 			return;
 		}
 		let cancelled = false;
-		fetch(`/api/app/users?q=${encodeURIComponent(query)}`)
-			.then(async (r) => {
-				if (!r.ok) return [];
-				const json = (await r.json()) as { data?: MemberOption[] };
-				return json.data ?? [];
-			})
-			.then((data) => {
+		const load = async () => {
+			try {
+				const data = await fetchMembers(query);
 				if (!cancelled) setUsers(data);
-			})
-			.catch(() => {
+			} catch {
 				if (!cancelled) setUsers([]);
-			});
+			}
+		};
+		void load();
 		return () => {
 			cancelled = true;
 		};

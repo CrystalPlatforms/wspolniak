@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useCallback, useEffect, useState } from "react";
+import { ApiError } from "@/api/client";
+import { fetchVapidKey, savePushSubscription } from "@/api/push";
 
 type PushPermission = "default" | "granted" | "denied" | "unsupported";
 
@@ -7,7 +9,6 @@ interface UsePushSubscriptionResult {
 	permission: PushPermission;
 	isSubscribed: boolean;
 	subscribe: () => Promise<void>;
-	unsubscribe: () => Promise<void>;
 }
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
@@ -19,6 +20,37 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
 		outputArray[i] = rawData.charCodeAt(i);
 	}
 	return outputArray;
+}
+
+function statusOf(error: unknown): unknown {
+	return error instanceof ApiError ? error.status : error;
+}
+
+/** Klucz VAPID do `pushManager.subscribe`; null = push nie działa na tym serwerze. */
+async function loadVapidKey(): Promise<string | null> {
+	try {
+		const key = await fetchVapidKey();
+		if (key === null) {
+			// biome-ignore lint/suspicious/noConsole: surface push subscribe failures for iOS PWA diagnosis
+			console.error("[push] vapid-key response missing data");
+		}
+		return key;
+	} catch (error) {
+		// biome-ignore lint/suspicious/noConsole: surface push subscribe failures for iOS PWA diagnosis
+		console.error("[push] vapid-key request failed", statusOf(error));
+		return null;
+	}
+}
+
+async function persistSubscription(subscription: PushSubscription): Promise<boolean> {
+	try {
+		await savePushSubscription(subscription);
+		return true;
+	} catch (error) {
+		// biome-ignore lint/suspicious/noConsole: surface push subscribe failures for iOS PWA diagnosis
+		console.error("[push] subscribe save failed", statusOf(error));
+		return false;
+	}
 }
 
 export function usePushSubscription(): UsePushSubscriptionResult {
@@ -50,43 +82,16 @@ export function usePushSubscription(): UsePushSubscriptionResult {
 			setPermission(result);
 			if (result !== "granted") return;
 
-			const vapidResponse = await fetch("/api/app/push/vapid-key");
-			if (!vapidResponse.ok) {
-				// biome-ignore lint/suspicious/noConsole: surface push subscribe failures for iOS PWA diagnosis
-				console.error("[push] vapid-key request failed", vapidResponse.status);
-				return;
-			}
-			const vapidData = (await vapidResponse.json()) as { data?: { publicKey: string } };
-			if (!vapidData.data) {
-				// biome-ignore lint/suspicious/noConsole: surface push subscribe failures for iOS PWA diagnosis
-				console.error("[push] vapid-key response missing data");
-				return;
-			}
+			const publicKey = await loadVapidKey();
+			if (publicKey === null) return;
 
 			const registration = await navigator.serviceWorker.ready;
 			const subscription = await registration.pushManager.subscribe({
 				userVisibleOnly: true,
-				applicationServerKey: urlBase64ToUint8Array(vapidData.data.publicKey).buffer as ArrayBuffer,
+				applicationServerKey: urlBase64ToUint8Array(publicKey).buffer as ArrayBuffer,
 			});
 
-			const subJson = subscription.toJSON();
-			const saveResponse = await fetch("/api/app/push/subscribe", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					endpoint: subJson.endpoint,
-					keys: {
-						p256dh: subJson.keys?.p256dh,
-						auth: subJson.keys?.auth,
-					},
-				}),
-			});
-
-			if (!saveResponse.ok) {
-				// biome-ignore lint/suspicious/noConsole: surface push subscribe failures for iOS PWA diagnosis
-				console.error("[push] subscribe save failed", saveResponse.status);
-				return;
-			}
+			if (!(await persistSubscription(subscription))) return;
 
 			setIsSubscribed(true);
 		} catch (error) {
@@ -95,22 +100,5 @@ export function usePushSubscription(): UsePushSubscriptionResult {
 		}
 	}, []);
 
-	const unsubscribe = useCallback(async () => {
-		if (!("serviceWorker" in navigator)) return;
-
-		const registration = await navigator.serviceWorker.ready;
-		const subscription = await registration.pushManager.getSubscription();
-		if (!subscription) return;
-
-		await fetch("/api/app/push/subscribe", {
-			method: "DELETE",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ endpoint: subscription.endpoint }),
-		});
-
-		await subscription.unsubscribe();
-		setIsSubscribed(false);
-	}, []);
-
-	return { permission, isSubscribed, subscribe, unsubscribe };
+	return { permission, isSubscribed, subscribe };
 }

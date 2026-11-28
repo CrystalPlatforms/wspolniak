@@ -213,7 +213,6 @@ export function PostView({
 							<div className="absolute right-2 bottom-2 flex gap-2 opacity-0 transition-opacity group-hover:opacity-100">
 								{currentUserId && (
 									<AddToAlbumButton
-										kind="post_photo"
 										itemRef={image.cfImageId}
 										ariaLabel={`Dodaj zdjęcie ${image.displayOrder + 1} do albumu`}
 										className="flex items-center gap-1 rounded-full bg-background/80 p-2 text-foreground backdrop-blur-sm transition-colors hover:bg-background"

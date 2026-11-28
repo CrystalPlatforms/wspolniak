@@ -3,6 +3,7 @@
 import { IconChevronRight, IconLogout } from "@tabler/icons-react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { logout } from "@/api/auth";
 import { ThemeToggle } from "@/components/theme";
 import { Button } from "@/components/ui/button";
 import { useDocsHref } from "@/docs/use-cross-host-href";
@@ -11,13 +12,6 @@ export const Route = createFileRoute("/app/settings")({
 	component: SettingsPage,
 });
 
-/** Wylogowanie: kasuje httpOnly cookie sesyjne na serwerze, potem pełne
- *  przeładowanie na landing (czyści też cache w pamięci). */
-async function logout(): Promise<void> {
-	await fetch("/api/auth/logout", { method: "POST" });
-	window.location.href = "/";
-}
-
 function SettingsPage() {
 	// Rola z sesji steruje widocznością sekcji „Zarządzanie" (przebudowa 2026-09-01).
 	const { session } = Route.useRouteContext();
@@ -25,6 +19,17 @@ function SettingsPage() {
 	// Dokumentacja żyje na subdomenie docs.* — pełny URL liczymy z originu karty
 	// (po mount, bez hydration mismatch); dev: docs.localhost:3000, prod: docs.wspolniak.com.
 	const docsHref = useDocsHref("/");
+
+	// Po wylogowaniu pełne przeładowanie na landing — czyści też cache w pamięci.
+	async function handleLogout() {
+		setLoggingOut(true);
+		try {
+			await logout();
+			window.location.href = "/";
+		} catch {
+			setLoggingOut(false);
+		}
+	}
 
 	return (
 		<div className="max-w-2xl space-y-6 bg-background px-4 py-6 pb-28 sm:pb-6">
@@ -69,10 +74,7 @@ function SettingsPage() {
 					<Button
 						variant="outline"
 						disabled={loggingOut}
-						onClick={() => {
-							setLoggingOut(true);
-							logout().catch(() => setLoggingOut(false));
-						}}
+						onClick={handleLogout}
 						className="border-destructive text-destructive hover:bg-destructive/10 hover:text-destructive"
 					>
 						<IconLogout className="h-4 w-4" aria-hidden="true" />

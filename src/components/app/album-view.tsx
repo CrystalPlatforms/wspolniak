@@ -1,50 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { IconPhoto, IconPlayerPlay } from "@tabler/icons-react";
+import { IconPhoto } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
+import { toast } from "sonner";
+import { albumKeys, albumZipUrl, fetchAlbum, removeAlbumItem, updateAlbum } from "@/api/albums";
+import { apiErrorMessage } from "@/api/client";
 import { AlbumActionsMenu } from "@/components/app/album-actions-menu";
 import { AlbumItemMenu } from "@/components/app/album-item-menu";
 import { ImageLightbox } from "@/components/app/image-lightbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getImageUrl } from "@/images/client";
 
-interface AlbumVideoMetaDto {
-	id: string;
-	title: string;
-	thumbnailUrl: string;
-}
-
-interface AlbumItemDto {
-	id: string;
-	albumId: string;
-	kind: string;
-	ref: string;
-	createdAt: string;
-	/** Obecne dla kind = "video" (#172); null dla zdjęć i wideo bez rekordu. */
-	video?: AlbumVideoMetaDto | null;
-}
-
-interface AlbumDetailDto {
-	id: string;
-	title: string;
-	creatorId: string;
-	/** Ręczna okładka (#173) — id elementu; null = pierwsze zdjęcie. */
-	coverItemId: string | null;
-	items: AlbumItemDto[];
-}
-
-interface AlbumsDetailResponse {
-	data: AlbumDetailDto;
-	meta: { imageAccountHash: string };
-}
-
-async function fetchAlbumDetail(albumId: string): Promise<AlbumsDetailResponse> {
-	const res = await fetch(`/api/app/albums/${albumId}`);
-	if (!res.ok) throw new Error("Nie znaleziono albumu");
-	return (await res.json()) as AlbumsDetailResponse;
-}
+const NO_ACCESS = "Brak uprawnień do zarządzania tym albumem";
+const SET_COVER_FAILURE = { forbidden: NO_ACCESS, fallback: "Nie udało się ustawić okładki" };
+const REMOVE_ITEM_FAILURE = {
+	forbidden: NO_ACCESS,
+	fallback: "Nie udało się usunąć elementu z albumu",
+};
 
 interface AlbumViewProps {
 	albumId: string;
@@ -59,7 +33,7 @@ interface AlbumViewProps {
 }
 
 /**
- * Widok pojedynczego albumu (#170): siatka elementów w kolejności dodawania;
+ * Widok pojedynczego albumu (#170): siatka zdjęć w kolejności dodawania;
  * klik na zdjęcie otwiera istniejący ImageLightbox (zoom, swipe). Od #173
  * twórca/admin ma menu „⋯" w nagłówku (zmiana nazwy, usunięcie albumu)
  * oraz menu per element (okładka / usuń z albumu).
@@ -68,38 +42,29 @@ export function AlbumView({ albumId, currentUserId, currentUserRole, backButton 
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const { data, isPending, isError } = useQuery({
-		queryKey: ["albums", "detail", albumId],
-		queryFn: () => fetchAlbumDetail(albumId),
+		queryKey: albumKeys.detail(albumId),
+		queryFn: () => fetchAlbum(albumId),
 	});
 	const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 	const isAdmin = currentUserRole === "admin";
 
-	async function setCover(itemId: string) {
-		const res = await fetch(`/api/app/albums/${albumId}`, {
-			method: "PATCH",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ coverItemId: itemId }),
-		});
-		if (res.status === 400) throw new Error("Okładka musi być zdjęciem z tego albumu");
-		if (res.status === 403) throw new Error("Brak uprawnień do zarządzania tym albumem");
-		if (!res.ok) throw new Error("Nie udało się ustawić okładki");
+	function invalidateAlbums() {
+		return queryClient.invalidateQueries({ queryKey: albumKeys.all });
 	}
-
-	async function removeItem(itemId: string) {
-		const res = await fetch(`/api/app/albums/${albumId}/items/${itemId}`, { method: "DELETE" });
-		if (res.status === 403) throw new Error();
-		if (res.status === 403) throw new Error("Brak uprawnień do zarządzania tym albumem");
-		if (!res.ok) throw new Error("Nie udało się usunąć elementu z albumu");
+	function reportFailure(messages: { forbidden: string; fallback: string }) {
+		return (error: unknown) => toast.error(apiErrorMessage(error, messages));
 	}
 
 	const setCoverMutation = useMutation({
-		mutationFn: (itemId: string) => setCover(itemId),
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: ["albums"] }),
+		mutationFn: (itemId: string) => updateAlbum(albumId, { coverItemId: itemId }),
+		onSuccess: invalidateAlbums,
+		onError: reportFailure(SET_COVER_FAILURE),
 	});
 
 	const removeItemMutation = useMutation({
-		mutationFn: (itemId: string) => removeItem(itemId),
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: ["albums"] }),
+		mutationFn: (itemId: string) => removeAlbumItem(albumId, itemId),
+		onSuccess: invalidateAlbums,
+		onError: reportFailure(REMOVE_ITEM_FAILURE),
 	});
 
 	if (isPending) {
@@ -123,22 +88,12 @@ export function AlbumView({ albumId, currentUserId, currentUserRole, backButton 
 	const album = data.data;
 	const imageAccountHash = data.meta.imageAccountHash;
 	const canManage = album.creatorId === currentUserId || isAdmin;
-	const hasManualCover = album.coverItemId !== null;
-
-	// Lightbox otwieraja tylko zdjecia (#172); wideo ma wlasny kafelek z linkiem.
-	const lightboxImages = album.items
-		.filter((item) => item.kind !== "video")
-		.map((item, index) => ({
-			id: item.id,
-			src: getImageUrl({ accountHash: imageAccountHash, cfImageId: item.ref, variant: "public" }),
-			alt: `Zdjęcie ${index + 1}`,
-		}));
-	const photoIndexById = new Map(lightboxImages.map((img, i) => [img.id, i] as const));
-	const photoTotal = lightboxImages.length;
-	const videoTotal = album.items.length - photoTotal;
-	// #175 — „Pobierz wideo" liczy się po wideo z metadanymi (usunięte z biblioteki
-	// przed kaskadą F5 pomijane — spójnie z endpointem videos.html).
-	const hasDownloadableVideos = album.items.some((item) => item.video);
+	const photoTotal = album.items.length;
+	const lightboxImages = album.items.map((item, index) => ({
+		id: item.id,
+		src: getImageUrl({ accountHash: imageAccountHash, cfImageId: item.ref, variant: "public" }),
+		alt: `Zdjęcie ${index + 1}`,
+	}));
 
 	return (
 		<div>
@@ -153,15 +108,13 @@ export function AlbumView({ albumId, currentUserId, currentUserRole, backButton 
 								? () => navigate({ to: "/app/albums/$id/edit", params: { id: albumId } })
 								: undefined
 						}
-						zipUrl={photoTotal > 0 ? `/api/app/albums/${albumId}/photos.zip` : null}
-						videosUrl={hasDownloadableVideos ? `/api/app/albums/${albumId}/videos.html` : null}
+						zipUrl={photoTotal > 0 ? albumZipUrl(albumId) : null}
 						triggerClassName="size-10"
 						iconClassName="size-6"
 					/>
 				</div>
 				<p className="mt-1 text-sm text-muted-foreground">
 					{photoTotal} {photoTotal === 1 ? "zdjęcie" : "zdjęć"}
-					{videoTotal > 0 && ` · ${videoTotal} wideo`}
 				</p>
 			</div>
 
@@ -173,78 +126,35 @@ export function AlbumView({ albumId, currentUserId, currentUserRole, backButton 
 			)}
 
 			<div className="grid grid-cols-3 gap-2">
-				{album.items.map((item) => {
-					if (item.kind === "video") {
-						// Wideo usuniete z biblioteki przed kaskada F5 — pomiń w siatce.
-						if (!item.video) return null;
-						return (
-							<div key={item.id} className="relative">
-								<Link
-									to="/app/video/$id"
-									params={{ id: item.video.id }}
-									className="group relative block aspect-square overflow-hidden rounded-lg border bg-muted"
-									aria-label={`Otwórz wideo ${item.video.title}`}
-								>
-									<img
-										src={item.video.thumbnailUrl}
-										alt={item.video.title}
-										className="size-full object-cover"
-										loading="lazy"
-									/>
-									<span className="absolute inset-0 flex items-center justify-center">
-										<span className="flex size-10 items-center justify-center rounded-lg bg-black">
-											<IconPlayerPlay
-												className="size-4 fill-primary text-primary"
-												aria-hidden="true"
-											/>
-										</span>
-									</span>
-								</Link>
-								{canManage && (
-									<div className="absolute right-1 top-1">
-										<AlbumItemMenu
-											kind={item.kind}
-											isCurrentCover={false}
-											onSetCover={() => setCoverMutation.mutate(item.id)}
-											onRemove={() => removeItemMutation.mutate(item.id)}
-										/>
-									</div>
-								)}
-							</div>
-						);
-					}
-					const photoIndex = photoIndexById.get(item.id) ?? 0;
-					return (
-						<div key={item.id} className="relative">
-							<button
-								type="button"
-								onClick={() => setLightboxIndex(photoIndex)}
-								className="relative block aspect-square overflow-hidden rounded-lg border bg-muted"
-								aria-label={`Otwórz zdjęcie ${photoIndex + 1}`}
-							>
-								<img
-									src={getImageUrl({
-										accountHash: imageAccountHash,
-										cfImageId: item.ref,
-										variant: "thumbnail",
-									})}
-									alt={`Zdjęcie ${photoIndex + 1}`}
-									className="size-full object-cover"
+				{album.items.map((item, index) => (
+					<div key={item.id} className="relative">
+						<button
+							type="button"
+							onClick={() => setLightboxIndex(index)}
+							className="relative block aspect-square overflow-hidden rounded-lg border bg-muted"
+							aria-label={`Otwórz zdjęcie ${index + 1}`}
+						>
+							<img
+								src={getImageUrl({
+									accountHash: imageAccountHash,
+									cfImageId: item.ref,
+									variant: "thumbnail",
+								})}
+								alt={`Zdjęcie ${index + 1}`}
+								className="size-full object-cover"
+							/>
+						</button>
+						{canManage && (
+							<div className="absolute right-1 top-1">
+								<AlbumItemMenu
+									isCurrentCover={album.coverItemId === item.id}
+									onSetCover={() => setCoverMutation.mutate(item.id)}
+									onRemove={() => removeItemMutation.mutate(item.id)}
 								/>
-							</button>
-							{canManage && (
-								<div className="absolute right-1 top-1">
-									<AlbumItemMenu
-										kind={item.kind}
-										isCurrentCover={hasManualCover && album.coverItemId === item.id}
-										onSetCover={() => setCoverMutation.mutate(item.id)}
-										onRemove={() => removeItemMutation.mutate(item.id)}
-									/>
-								</div>
-							)}
-						</div>
-					);
-				})}
+							</div>
+						)}
+					</div>
+				))}
 			</div>
 
 			<ImageLightbox

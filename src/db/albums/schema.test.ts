@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { createAlbumSchema } from "./schema";
+import { addAlbumItemsSchema, createAlbumSchema } from "./schema";
 
 // Założenia kontraktu (#170): album powstaje z tytułu + ≥1 własnego zdjęcia.
 // Zdjęcia identyfikuje cfImageId (ten sam pipeline co posty); batch startowy
@@ -51,6 +51,25 @@ describe("createAlbumSchema", () => {
 			title: "Wakacje",
 			photoIds: Array.from({ length: 11 }, (_, i) => `cf-${i}`),
 		});
+		expect(result.success).toBe(false);
+	});
+});
+
+// Element albumu to wyłącznie zdjęcie (własne albo z postu) — każdy inny rodzaj
+// odrzuca walidacja, zanim dojdzie do zapisu.
+describe("addAlbumItemsSchema", () => {
+	it.each(["own_image", "post_photo"])("accepts the photo kind %s", (kind) => {
+		const result = addAlbumItemsSchema.safeParse({ kind, refs: ["cf-1"] });
+		expect(result.success).toBe(true);
+	});
+
+	it("rejects any other kind", () => {
+		const result = addAlbumItemsSchema.safeParse({ kind: "hologram", refs: ["cf-1"] });
+		expect(result.success).toBe(false);
+	});
+
+	it("rejects an empty ref list", () => {
+		const result = addAlbumItemsSchema.safeParse({ kind: "own_image", refs: [] });
 		expect(result.success).toBe(false);
 	});
 });

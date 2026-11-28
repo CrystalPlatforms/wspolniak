@@ -2,13 +2,10 @@
 // Założenia kontraktu (#170):
 // - AlbumsList pobiera GET /api/app/albums i renderuje kafelki (okładka, tytuł,
 //   licznik zdjęć) w kolejności z API (newest-first po stronie serwera).
-// - „Nowy album" otwiera dialog; tworzenie wymaga tytułu + ≥1 zdjęcia.
-// - Dialog najpierw uploaduje pliki istniejącym pipeline'em (uploadImages →
-//   cfImageIds), potem POST /api/app/albums; zero zdjęć blokuje submit.
+// - „Nowy album" prowadzi na podstronę tworzenia albumu (/app/new-album).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, vi } from "vitest";
 import { AlbumsList } from "./albums-list";
 
 // Kafelki linkują do /app/albums/$id (TanStack Router) — w testach passthrough na <a>.
@@ -31,21 +28,13 @@ function createWrapper() {
 }
 
 const sampleTiles = [
-	{ id: "album-new", title: "Wakacje", photoCount: 3, videoCount: 0, coverImageId: "cf-1" },
-	{ id: "album-old", title: "Święta", photoCount: 1, videoCount: 0, coverImageId: "cf-9" },
+	{ id: "album-new", title: "Wakacje", photoCount: 3, coverImageId: "cf-1" },
+	{ id: "album-old", title: "Święta", photoCount: 1, coverImageId: "cf-9" },
 ];
 
-/** Mock fetch: GET /api/app/albums → lista; POST /api/app/albums → tworzony album. */
+/** Mock fetch: GET /api/app/albums → lista kafelków z haszem konta Images. */
 function mockAlbumsApi(tiles = sampleTiles) {
-	return vi.fn().mockImplementation((url: string, init?: RequestInit) => {
-		if (init?.method === "POST" && url.includes("/api/app/albums")) {
-			return Promise.resolve({
-				ok: true,
-				status: 201,
-				json: () =>
-					Promise.resolve({ data: { id: "album-created", title: "Nowy", photoCount: 1 } }),
-			});
-		}
+	return vi.fn().mockImplementation((url: string) => {
 		if (url.includes("/api/app/albums")) {
 			return Promise.resolve({
 				ok: true,
@@ -83,7 +72,7 @@ describe("AlbumsList", () => {
 		expect(cover.getAttribute("src")).toContain("imagedelivery.net/hash-1/cf-1");
 	});
 
-	it("renders the create button as icon-only plus (mirror of Dodaj wideo, reviza usera)", async () => {
+	it("renders the create button as an icon-only plus", async () => {
 		vi.stubGlobal("fetch", mockAlbumsApi());
 		const Wrapper = createWrapper();
 		render(
@@ -120,38 +109,33 @@ describe("AlbumsList", () => {
 	});
 });
 
-// #172: kafelki pokazują „X zdjęć · Y wideo"; część z wideo znika przy 0.
-describe("AlbumsList — liczniki per kind (#172)", () => {
-	it("shows photo and video counts on the tile", async () => {
+// Kafelek pokazuje wyłącznie licznik zdjęć z API (newest-first, per #172).
+describe("AlbumsList — licznik na kafelku", () => {
+	it("shows the photo count that came from the API", async () => {
 		vi.stubGlobal(
 			"fetch",
-			mockAlbumsApi([
-				{ id: "a1", title: "Miks", photoCount: 3, videoCount: 1, coverImageId: "cf-1" },
-			]),
+			mockAlbumsApi([{ id: "a1", title: "Miks", photoCount: 12, coverImageId: "cf-1" }]),
 		);
 		render(<AlbumsList />, {
 			wrapper: createWrapper(),
 		});
 
 		await waitFor(() => {
-			expect(screen.getByText(/3 zdjęć · 1 wideo/)).not.toBeNull();
+			expect(screen.getByText("12 zdjęć")).not.toBeNull();
 		});
 	});
 
-	it("hides the video part when the album has no videos", async () => {
+	it("uses the singular form for a single photo", async () => {
 		vi.stubGlobal(
 			"fetch",
-			mockAlbumsApi([
-				{ id: "a2", title: "Tylko zdjęcia", photoCount: 2, videoCount: 0, coverImageId: "cf-2" },
-			]),
+			mockAlbumsApi([{ id: "a2", title: "Jedno", photoCount: 1, coverImageId: "cf-2" }]),
 		);
 		render(<AlbumsList />, {
 			wrapper: createWrapper(),
 		});
 
 		await waitFor(() => {
-			expect(screen.getByText(/2 zdjęć/)).not.toBeNull();
+			expect(screen.getByText("1 zdjęcie")).not.toBeNull();
 		});
-		expect(screen.queryByText(/wideo/)).toBeNull();
 	});
 });

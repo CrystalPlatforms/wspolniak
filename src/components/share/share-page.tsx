@@ -1,60 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
+import { loginWithShareCode, verifyShareCode } from "@/api/share";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader } from "@/components/ui/loader";
 import { Skeleton } from "@/components/ui/skeleton";
-
-interface VerifyResponse {
-	members?: { id: string; name: string }[];
-	isAdmin: boolean;
-}
-
-interface LoginResponse {
-	redirectUrl: string;
-}
+import type { MemberOption } from "@/db/identity/queries";
 
 type Step = "code" | "members" | "admin-confirm" | "redirecting";
-
-async function verifyCode(code: string): Promise<VerifyResponse> {
-	const res = await fetch("/api/share/verify", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ code }),
-	});
-
-	if (res.status === 429) {
-		throw new Error("Zbyt wiele prób — odczekaj chwilę i spróbuj ponownie");
-	}
-	if (!res.ok) {
-		throw new Error("Nieprawidłowy kod dostępu");
-	}
-
-	return res.json() as Promise<VerifyResponse>;
-}
-
-async function loginMember(code: string, memberId: string): Promise<LoginResponse> {
-	const res = await fetch("/api/share/login", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ code, memberId }),
-	});
-
-	if (!res.ok) {
-		const body = (await res.json().catch(() => null)) as { error?: string } | null;
-		if (body?.error === "Too many requests") {
-			throw new Error("Zbyt wiele prób — odczekaj chwilę i spróbuj ponownie");
-		}
-		throw new Error(
-			body?.error === "Invalid code" ? "Nieprawidłowy kod dostępu" : "Logowanie nie powiodło się",
-		);
-	}
-
-	return res.json() as Promise<LoginResponse>;
-}
 
 interface SharePageProps {
 	initialCode?: string;
@@ -65,10 +21,10 @@ interface SharePageProps {
 export function SharePage({ initialCode = "" }: SharePageProps = {}) {
 	const [step, setStep] = useState<Step>("code");
 	const [code, setCode] = useState(initialCode);
-	const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
+	const [members, setMembers] = useState<MemberOption[]>([]);
 
 	const verifyMutation = useMutation({
-		mutationFn: () => verifyCode(code),
+		mutationFn: () => verifyShareCode(code),
 		onSuccess: (data) => {
 			if (data.isAdmin) {
 				setStep("admin-confirm");
@@ -80,7 +36,7 @@ export function SharePage({ initialCode = "" }: SharePageProps = {}) {
 	});
 
 	const loginMutation = useMutation({
-		mutationFn: (memberId: string) => loginMember(code, memberId),
+		mutationFn: (memberId: string) => loginWithShareCode(code, memberId),
 		onSuccess: (data) => {
 			setStep("redirecting");
 			window.location.href = data.redirectUrl;
@@ -180,7 +136,7 @@ export function SharePage({ initialCode = "" }: SharePageProps = {}) {
 }
 
 interface MembersStepProps {
-	members: { id: string; name: string }[];
+	members: MemberOption[];
 	isLoggingIn: boolean;
 	errorMessage: string | null;
 	onSelect: (id: string) => void;

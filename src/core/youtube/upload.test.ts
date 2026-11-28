@@ -1,14 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { AppError } from "@/core/errors";
-import type { YoutubeConfig } from "./oauth";
-import { type ChunkRange, forwardChunk, pickThumbnail, startResumableUpload } from "./upload";
-
-const config: YoutubeConfig = {
-	clientId: "client-123",
-	clientSecret: "secret-456",
-	redirectUri: "https://wspolniak.test/api/video/oauth/callback",
-	stateSecret: "state-signing-key",
-};
+import { type ChunkRange, forwardChunk, startResumableUpload } from "./upload";
 
 describe("startResumableUpload", () => {
 	it("starts a resumable session and returns the Location URL", async () => {
@@ -20,7 +12,6 @@ describe("startResumableUpload", () => {
 		const result = await startResumableUpload(
 			"ya29.access",
 			{ title: "Wakacje", description: "Opis", size: 1000, mime: "video/mp4" },
-			config,
 			fetchFn,
 		);
 
@@ -46,7 +37,6 @@ describe("startResumableUpload", () => {
 			startResumableUpload(
 				"ya29.access",
 				{ title: "T", description: null, size: 10, mime: "video/mp4" },
-				config,
 				fetchFn,
 			),
 		).rejects.toThrow(AppError);
@@ -62,7 +52,6 @@ describe("startResumableUpload", () => {
 			await startResumableUpload(
 				"ya29.access",
 				{ title: "T", description: null, size: 10, mime: "video/mp4" },
-				config,
 				fetchFn,
 			);
 		} catch (e) {
@@ -76,59 +65,32 @@ describe("startResumableUpload", () => {
 	});
 });
 
-describe("pickThumbnail", () => {
-	it("prefers higher-resolution thumbnails when available", () => {
-		expect(
-			pickThumbnail({
-				thumbnails: { default: { url: "d" }, medium: { url: "m" }, high: { url: "h" } },
-			}),
-		).toBe("h");
-		expect(
-			pickThumbnail({
-				thumbnails: { default: { url: "d" }, high: { url: "h" }, maxres: { url: "x" } },
-			}),
-		).toBe("x");
-		expect(
-			pickThumbnail({
-				thumbnails: { default: { url: "d" }, standard: { url: "s" }, high: { url: "h" } },
-			}),
-		).toBe("s");
-	});
-
-	it("falls back to default when nothing bigger is present", () => {
-		expect(pickThumbnail({ thumbnails: { default: { url: "d" } } })).toBe("d");
-	});
-
-	it("returns empty string when no thumbnails are present", () => {
-		expect(pickThumbnail({})).toBe("");
-		expect(pickThumbnail({ thumbnails: {} })).toBe("");
-	});
-});
-
 const RANGE: ChunkRange = { start: 0, end: 99, total: 100 };
 const CHUNK = new Uint8Array(100);
+
+/** Odpowiedź YouTube kończąca upload: id wideo + miniatury (jakość → URL). */
+function completedUpload(thumbnailUrls: Record<string, string>): Response {
+	const thumbnails = Object.fromEntries(
+		Object.entries(thumbnailUrls).map(([quality, url]) => [quality, { url }]),
+	);
+	return new Response(JSON.stringify({ id: "yt-vid-1", snippet: { thumbnails } }), {
+		status: 201,
+	});
+}
 
 describe("forwardChunk", () => {
 	it("returns {complete:false} on a 308 Resume Incomplete", async () => {
 		const fetchFn = vi.fn().mockResolvedValue(new Response(null, { status: 308 }));
 
-		const result = await forwardChunk("ya29", "https://session", RANGE, CHUNK, config, fetchFn);
+		const result = await forwardChunk("ya29", "https://session", RANGE, CHUNK, fetchFn);
 
 		expect(result).toEqual({ complete: false });
 	});
 
 	it("returns the video id + thumbnail on a 201 completion", async () => {
-		const fetchFn = vi.fn().mockResolvedValue(
-			new Response(
-				JSON.stringify({
-					id: "yt-vid-1",
-					snippet: { thumbnails: { high: { url: "https://thumb/h.jpg" } } },
-				}),
-				{ status: 201 },
-			),
-		);
+		const fetchFn = vi.fn().mockResolvedValue(completedUpload({ high: "https://thumb/h.jpg" }));
 
-		const result = await forwardChunk("ya29", "https://session", RANGE, CHUNK, config, fetchFn);
+		const result = await forwardChunk("ya29", "https://session", RANGE, CHUNK, fetchFn);
 
 		expect(result).toEqual({
 			complete: true,
@@ -140,6 +102,29 @@ describe("forwardChunk", () => {
 		expect((init.headers as Record<string, string>).authorization).toBe("Bearer ya29");
 	});
 
+	it("picks the best thumbnail YouTube returned (maxres > standard > high > medium > default)", async () => {
+		const cases: Array<[Record<string, string>, string]> = [
+			[{ default: "d", medium: "m", high: "h" }, "h"],
+			[{ default: "d", high: "h", maxres: "x" }, "x"],
+			[{ default: "d", standard: "s", high: "h" }, "s"],
+			[{ default: "d" }, "d"],
+		];
+
+		for (const [thumbnails, expected] of cases) {
+			const fetchFn = vi.fn().mockResolvedValue(completedUpload(thumbnails));
+			const result = await forwardChunk("ya29", "https://session", RANGE, CHUNK, fetchFn);
+			expect(result.video?.thumbnailUrl).toBe(expected);
+		}
+	});
+
+	it("falls back to an empty thumbnail URL when YouTube returns none", async () => {
+		const fetchFn = vi.fn().mockResolvedValue(completedUpload({}));
+
+		const result = await forwardChunk("ya29", "https://session", RANGE, CHUNK, fetchFn);
+
+		expect(result.video).toEqual({ id: "yt-vid-1", thumbnailUrl: "" });
+	});
+
 	it("maps a 403 to a typed AppError without leaking the raw body", async () => {
 		const fetchFn = vi
 			.fn()
@@ -147,7 +132,7 @@ describe("forwardChunk", () => {
 
 		let thrown: unknown;
 		try {
-			await forwardChunk("ya29", "https://session", RANGE, CHUNK, config, fetchFn);
+			await forwardChunk("ya29", "https://session", RANGE, CHUNK, fetchFn);
 		} catch (e) {
 			thrown = e;
 		}

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
+import { searchAll, searchKeys } from "@/api/search";
 import { SkeletonLine } from "@/components/app/post-card-skeleton";
 import { SearchResults } from "@/components/app/search-results";
 import { cn } from "@/lib/utils";
@@ -16,15 +17,6 @@ export const Route = createFileRoute("/app/search")({
 	}),
 	component: SearchScreen,
 });
-
-interface SearchResponse {
-	data: {
-		posts: Parameters<typeof SearchResults>[0]["posts"];
-		comments: Parameters<typeof SearchResults>[0]["comments"];
-		albums: Parameters<typeof SearchResults>[0]["albums"];
-	};
-	meta: { imageAccountHash: string };
-}
 
 function SearchScreen() {
 	const { q } = Route.useSearch();
@@ -45,14 +37,8 @@ function SearchScreen() {
 	}, [q]);
 
 	const { data, isPending } = useQuery({
-		queryKey: ["search", q],
-		queryFn: async (): Promise<SearchResponse> => {
-			const res = await fetch(`/api/app/search?q=${encodeURIComponent(q ?? "")}`);
-			if (!res.ok) {
-				throw new Error(`Search failed: ${res.status}`);
-			}
-			return res.json();
-		},
+		queryKey: searchKeys.results(q),
+		queryFn: () => searchAll(q ?? ""),
 		enabled: q !== undefined,
 	});
 

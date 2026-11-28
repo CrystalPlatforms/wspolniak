@@ -116,7 +116,7 @@ describe("DesktopSidebar — Ustawienia moved to feed header (reviza usera)", ()
 // F7 #176: flaga albums chowa pozycję „Albumy"; kropka „new" renderuje się
 // obok etykiety, gdy useAlbumsNewDot() zwraca true (mock modułu albums-seen).
 const mockUseAlbumsNewDot = vi.fn();
-vi.mock("@/core/albums-seen", () => ({
+vi.mock("@/components/app/albums-seen", () => ({
 	useAlbumsNewDot: () => mockUseAlbumsNewDot() ?? false,
 }));
 

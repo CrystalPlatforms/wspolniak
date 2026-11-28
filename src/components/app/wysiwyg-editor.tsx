@@ -21,6 +21,7 @@ import {
 } from "@mdxeditor/editor";
 import "@mdxeditor/editor/style.css";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { fetchMembers } from "@/api/users";
 import { type MemberOption, MentionDropdown } from "./mention-dropdown";
 import type { Mention } from "./mention-input";
 import { detectMentionQuery, type MentionDetection } from "./mentions-text";
@@ -59,15 +60,10 @@ function moveActive(
 let membersCache: MemberOption[] | null = null;
 let membersPromise: Promise<MemberOption[]> | null = null;
 
-function fetchMembers(): Promise<MemberOption[]> {
+function loadMembers(): Promise<MemberOption[]> {
 	if (membersCache) return Promise.resolve(membersCache);
 	if (!membersPromise) {
-		membersPromise = fetch("/api/app/users")
-			.then(async (r) => {
-				if (!r.ok) return [];
-				const json = (await r.json()) as { data?: MemberOption[] };
-				return json.data ?? [];
-			})
+		membersPromise = fetchMembers()
 			.then((data) => {
 				membersCache = data;
 				return data;
@@ -195,7 +191,7 @@ export default function WysiwygEditor({ value, onChange, onMentionsChange }: Wys
 	const [allMembers, setAllMembers] = useState<MemberOption[]>([]);
 	useEffect(() => {
 		let cancelled = false;
-		fetchMembers().then((data) => {
+		loadMembers().then((data) => {
 			if (!cancelled) setAllMembers(data);
 		});
 		return () => {

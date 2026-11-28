@@ -6,18 +6,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { afterEach, vi } from "vitest";
+import { toast } from "sonner";
 import { AlbumView } from "./album-view";
 
+vi.mock("sonner", () => ({
+	toast: { error: vi.fn() },
+}));
+
 vi.mock("@tanstack/react-router", () => ({
-	Link: ({ to, children, ...rest }: Record<string, unknown> & { to: string }) => (
-		<a href={to} {...(rest as object)}>
-			{children as ReactNode}
-		</a>
-	),
-	useParams: () => ({ id: "album-1" }),
 	useNavigate: () => vi.fn(),
 }));
+
+const mockToast = vi.mocked(toast);
 
 const sampleDetail = {
 	id: "album-1",
@@ -50,15 +50,26 @@ const sampleDetail = {
 	],
 };
 
-function mockAlbumApi(detail = sampleDetail) {
-	return vi.fn().mockImplementation((url: string) => {
-		if (url.includes("/api/app/albums/album-1")) {
-			return Promise.resolve({
-				ok: true,
-				json: () => Promise.resolve({ data: detail, meta: { imageAccountHash: "hash-1" } }),
-			});
+function respond(status: number, body: unknown) {
+	return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
+}
+
+/** fetch: GET detail → album; PATCH (okładka) i DELETE (element) → status z `mutations`. */
+function mockAlbumApi(
+	detail: typeof sampleDetail = sampleDetail,
+	mutations: { patch?: number; remove?: number } = {},
+) {
+	return vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+		if (init?.method === "PATCH") {
+			return respond(mutations.patch ?? 200, { error: "Forbidden" });
 		}
-		return Promise.resolve({ ok: true, json: () => Promise.resolve({ data: [] }) });
+		if (init?.method === "DELETE") {
+			return respond(mutations.remove ?? 200, { error: "Internal Server Error" });
+		}
+		if (url.includes("/api/app/albums/album-1")) {
+			return respond(200, { data: detail, meta: { imageAccountHash: "hash-1" } });
+		}
+		return respond(200, { data: [] });
 	});
 }
 
@@ -69,10 +80,22 @@ function createWrapper() {
 	};
 }
 
+function renderView(albumId = "album-1") {
+	render(<AlbumView albumId={albumId} currentUserId="u1" currentUserRole="member" />, {
+		wrapper: createWrapper(),
+	});
+}
+
 /** Otwiera menu „⋯" (Opcje albumu) — Radix renderuje pozycje dopiero po otwarciu. */
 async function openActionsMenu() {
 	const user = userEvent.setup();
 	await user.click(screen.getByRole("button", { name: "Opcje albumu" }));
+}
+
+/** Otwiera menu pierwszego zdjęcia (twórca albumu widzi „Opcje elementu" na każdym kafelku). */
+async function openFirstItemMenu() {
+	const user = userEvent.setup();
+	await user.click(screen.getAllByRole("button", { name: "Opcje elementu" })[0] as HTMLElement);
 }
 
 afterEach(() => {
@@ -84,12 +107,7 @@ afterEach(() => {
 describe("AlbumView", () => {
 	it("renders the photo grid in add order", async () => {
 		vi.stubGlobal("fetch", mockAlbumApi());
-		const Wrapper = createWrapper();
-		render(
-			<Wrapper>
-				<AlbumView albumId="album-1" currentUserId="u1" currentUserRole="member" />
-			</Wrapper>,
-		);
+		renderView();
 
 		await waitFor(() => {
 			expect(screen.getByText("Wakacje")).not.toBeNull();
@@ -102,14 +120,18 @@ describe("AlbumView", () => {
 		expect(alts).toEqual(["Otwórz zdjęcie 1", "Otwórz zdjęcie 2", "Otwórz zdjęcie 3"]);
 	});
 
+	it("shows the photo count in the header", async () => {
+		vi.stubGlobal("fetch", mockAlbumApi());
+		renderView();
+
+		await waitFor(() => {
+			expect(screen.getByText("3 zdjęć")).not.toBeNull();
+		});
+	});
+
 	it("opens the lightbox at the tapped photo", async () => {
 		vi.stubGlobal("fetch", mockAlbumApi());
-		const Wrapper = createWrapper();
-		render(
-			<Wrapper>
-				<AlbumView albumId="album-1" currentUserId="u1" currentUserRole="member" />
-			</Wrapper>,
-		);
+		renderView();
 
 		await waitFor(() => {
 			expect(screen.getAllByRole("button", { name: /otwórz zdjęcie/i })).toHaveLength(3);
@@ -138,107 +160,23 @@ describe("AlbumView", () => {
 				}),
 			),
 		);
-		const Wrapper = createWrapper();
-		render(
-			<Wrapper>
-				<AlbumView albumId="missing" currentUserId="u1" currentUserRole="member" />
-			</Wrapper>,
-		);
+		renderView("missing");
 
 		await waitFor(() => {
 			expect(screen.getByText(/nie znaleziono albumu/i)).not.toBeNull();
 		});
 	});
-});
 
-// Założenia kontraktu (#171/#172):
-// - Widok albumu ma akcję „Dodaj zdjęcia" (append własnych zdjęć, #171).
-// - Elementy wideo renderują się jako kafelek z miniaturką i play, linkujący
-//   do /app/video/$id; lightbox otwierają WYŁĄCZNIE zdjęcia.
-// - Nagłówek pokazuje liczniki per kind: „X zdjęć · Y wideo" (wideo znika przy 0).
-describe("AlbumView — Dodaj zdjęcia i wideo (#171/#172)", () => {
-	function detailWith(
-		items: {
-			id: string;
-			albumId: string;
-			kind: string;
-			ref: string;
-			createdAt: string;
-			video?: { id: string; title: string; thumbnailUrl: string } | null;
-		}[],
-	) {
-		return { ...sampleDetail, items };
-	}
-
-	const photoItem = {
-		id: "item-1",
-		albumId: "album-1",
-		kind: "own_image",
-		ref: "cf-1",
-		createdAt: "2026-08-27T10:00:00.000Z",
-	};
-	const videoItem = {
-		id: "item-2",
-		albumId: "album-1",
-		kind: "video",
-		ref: "yt-1",
-		createdAt: "2026-08-27T10:00:00.001Z",
-		video: { id: "yt-1", title: "Fiesta", thumbnailUrl: "https://img.example/yt-1" },
-	};
-
-	it("nie pokazuje już pozycji Dodaj zdjęcia w menu (reviza #187 — podstrona /app/new-album)", async () => {
+	it("hides the item menus from a member who cannot manage the album", async () => {
 		vi.stubGlobal("fetch", mockAlbumApi());
-		render(<AlbumView albumId="album-1" currentUserId="u1" currentUserRole="member" />, {
+		render(<AlbumView albumId="album-1" currentUserId="u-other" currentUserRole="member" />, {
 			wrapper: createWrapper(),
 		});
 
 		await waitFor(() => {
-			expect(screen.getByRole("button", { name: "Opcje albumu" })).not.toBeNull();
+			expect(screen.getAllByRole("button", { name: /otwórz zdjęcie/i })).toHaveLength(3);
 		});
-		await openActionsMenu();
-
-		expect(screen.queryByRole("menuitem", { name: /Dodaj zdjęcia/i })).toBeNull();
-	});
-
-	it("renders a video tile with play linking to the video page; lightbox is photos only (#172)", async () => {
-		vi.stubGlobal("fetch", mockAlbumApi(detailWith([photoItem, videoItem])));
-		render(<AlbumView albumId="album-1" currentUserId="u1" currentUserRole="member" />, {
-			wrapper: createWrapper(),
-		});
-
-		await waitFor(() => {
-			expect(screen.getByRole("img", { name: "Fiesta" })).not.toBeNull();
-		});
-		// Kafelek wideo linkuje do strony wideo (mock Link → <a href>).
-		const link = screen.getByRole("img", { name: "Fiesta" }).closest("a");
-		expect(link?.getAttribute("href")).toContain("/app/video/");
-		// Zdjęcie otwiera lightbox — wideo nie (brak przycisku Otwórz zdjęcie dla wideo).
-		expect(screen.queryByRole("button", { name: "Otwórz wideo" })).toBeNull();
-		expect(screen.getByRole("button", { name: "Otwórz zdjęcie 1" })).not.toBeNull();
-	});
-
-	it("skips video items whose record vanished from the library (#172)", async () => {
-		const ghost = { ...videoItem, video: null };
-		vi.stubGlobal("fetch", mockAlbumApi(detailWith([photoItem, ghost])));
-		render(<AlbumView albumId="album-1" currentUserId="u1" currentUserRole="member" />, {
-			wrapper: createWrapper(),
-		});
-
-		await waitFor(() => {
-			expect(screen.getByRole("button", { name: "Otwórz zdjęcie 1" })).not.toBeNull();
-		});
-		expect(screen.queryByRole("img", { name: "Fiesta" })).toBeNull();
-	});
-
-	it("shows per-kind counts; the video part hides at zero (#172)", async () => {
-		vi.stubGlobal("fetch", mockAlbumApi(detailWith([photoItem, videoItem])));
-		render(<AlbumView albumId="album-1" currentUserId="u1" currentUserRole="member" />, {
-			wrapper: createWrapper(),
-		});
-
-		await waitFor(() => {
-			expect(screen.getByText(/1 zdjęcie · 1 wideo/)).not.toBeNull();
-		});
+		expect(screen.queryByRole("button", { name: "Opcje elementu" })).toBeNull();
 	});
 });
 
@@ -247,12 +185,7 @@ describe("AlbumView — Dodaj zdjęcia i wideo (#171/#172)", () => {
 describe("AlbumView — pusty album po kaskadzie (#174)", () => {
 	it("renders the empty state when the album has no items", async () => {
 		vi.stubGlobal("fetch", mockAlbumApi({ ...sampleDetail, items: [] }));
-		const Wrapper = createWrapper();
-		render(
-			<Wrapper>
-				<AlbumView albumId="album-1" currentUserId="u1" currentUserRole="member" />
-			</Wrapper>,
-		);
+		renderView();
 
 		await waitFor(() => {
 			expect(screen.getByText("Ten album jest pusty.")).not.toBeNull();
@@ -260,18 +193,12 @@ describe("AlbumView — pusty album po kaskadzie (#174)", () => {
 	});
 });
 
-// F6 #175: akcje pobierania — „Pobierz zdjęcia (ZIP)" i „Pobierz wideo".
-// Przycisk chowa się, gdy nie ma czego pobrać (0 zdjęć → brak ZIP;
-// brak wideo z metadanymi → brak „Pobierz wideo").
-describe("AlbumView — akcje pobierania w menu (F6 #175, revizja usera)", () => {
-	it("shows the download items in the menu when the album has photos", async () => {
+// F6 #175: „Pobierz zawartość" (ZIP zdjęć) w menu albumu; pozycja chowa się,
+// gdy nie ma czego pobrać (pusty album).
+describe("AlbumView — akcje pobierania w menu (F6 #175)", () => {
+	it("shows the ZIP item in the menu when the album has photos", async () => {
 		vi.stubGlobal("fetch", mockAlbumApi());
-		const Wrapper = createWrapper();
-		render(
-			<Wrapper>
-				<AlbumView albumId="album-1" currentUserId="u1" currentUserRole="member" />
-			</Wrapper>,
-		);
+		renderView();
 
 		await waitFor(() => {
 			expect(screen.getByRole("button", { name: "Opcje albumu" })).toBeTruthy();
@@ -282,32 +209,9 @@ describe("AlbumView — akcje pobierania w menu (F6 #175, revizja usera)", () =>
 		expect(zipItem.getAttribute("href")).toContain("/photos.zip");
 	});
 
-	it("hides the videos item when the album has no videos", async () => {
-		vi.stubGlobal("fetch", mockAlbumApi());
-		const Wrapper = createWrapper();
-		render(
-			<Wrapper>
-				<AlbumView albumId="album-1" currentUserId="u1" currentUserRole="member" />
-			</Wrapper>,
-		);
-
-		await waitFor(() => {
-			expect(screen.getByRole("button", { name: "Opcje albumu" })).toBeTruthy();
-		});
-		await openActionsMenu();
-
-		expect(screen.getByRole("menuitem", { name: /pobierz zawartość/i })).toBeTruthy();
-		expect(screen.queryByRole("menuitem", { name: /pobierz wideo/i })).toBeNull();
-	});
-
-	it("hides both download items when the album is empty", async () => {
+	it("hides the ZIP item when the album is empty", async () => {
 		vi.stubGlobal("fetch", mockAlbumApi({ ...sampleDetail, items: [] }));
-		const Wrapper = createWrapper();
-		render(
-			<Wrapper>
-				<AlbumView albumId="album-1" currentUserId="u1" currentUserRole="member" />
-			</Wrapper>,
-		);
+		renderView();
 
 		await waitFor(() => {
 			expect(screen.getByText("Ten album jest pusty.")).not.toBeNull();
@@ -315,45 +219,83 @@ describe("AlbumView — akcje pobierania w menu (F6 #175, revizja usera)", () =>
 		await openActionsMenu();
 
 		expect(screen.queryByRole("menuitem", { name: /pobierz zawartość/i })).toBeNull();
-		expect(screen.queryByRole("menuitem", { name: /pobierz wideo/i })).toBeNull();
-		// Reviza #187: pozycja „Dodaj zdjęcia" zniknęła z menu — tworzenie
-		// treści albumu idzie przez podstronę /app/new-album.
-		expect(screen.queryByRole("menuitem", { name: /dodaj zdjęcia/i })).toBeNull();
 	});
+});
 
-	it("shows the videos item when the album has a video", async () => {
-		const withVideo = {
-			...sampleDetail,
-			items: [
-				{
-					id: "v-item",
-					albumId: "album-1",
-					kind: "video",
-					ref: "v1",
-					createdAt: "2026-08-27T10:00:00.003Z",
-					video: {
-						id: "v1",
-						title: "Fiesta",
-						thumbnailUrl: "https://img/1",
-						youtubeVideoId: "abc",
-					},
-				},
-			],
-		};
-		vi.stubGlobal("fetch", mockAlbumApi(withVideo));
-		const Wrapper = createWrapper();
-		render(
-			<Wrapper>
-				<AlbumView albumId="album-1" currentUserId="u1" currentUserRole="member" />
-			</Wrapper>,
-		);
+// Akcje per element (#173) — twórca: okładka (PATCH) i usuń z albumu (DELETE).
+// Błędy tych mutacji trafiają do toastu: 403 → brak uprawnień, reszta → stały komunikat.
+describe("AlbumView — menu elementu (#173)", () => {
+	it("sets the cover through PATCH and refetches the album", async () => {
+		const fetchSpy = mockAlbumApi();
+		vi.stubGlobal("fetch", fetchSpy);
+		renderView();
 
 		await waitFor(() => {
-			expect(screen.getByRole("button", { name: "Opcje albumu" })).toBeTruthy();
+			expect(screen.getAllByRole("button", { name: "Opcje elementu" })).toHaveLength(3);
 		});
-		await openActionsMenu();
+		await openFirstItemMenu();
+		await userEvent.setup().click(screen.getByRole("menuitem", { name: "Ustaw jako okładkę" }));
 
-		expect(screen.getByRole("menuitem", { name: /pobierz wideo/i })).toBeTruthy();
-		expect(screen.queryByRole("menuitem", { name: /pobierz zawartość/i })).toBeNull();
+		await waitFor(() => {
+			const patches = fetchSpy.mock.calls.filter(([, init]) => init?.method === "PATCH");
+			expect(patches).toHaveLength(1);
+		});
+		const [[url, init]] = fetchSpy.mock.calls.filter(([, init]) => init?.method === "PATCH");
+		expect(url).toBe("/api/app/albums/album-1");
+		expect(JSON.parse(init?.body as string)).toEqual({ coverItemId: "item-1" });
+		// Po sukcesie kafelek odświeża się z serwera (okładka = ten element).
+		await waitFor(() => {
+			const gets = fetchSpy.mock.calls.filter(([, init]) => init?.method === "GET");
+			expect(gets.length).toBeGreaterThanOrEqual(2);
+		});
+	});
+
+	it("removes the item through DELETE /items/:itemId", async () => {
+		const fetchSpy = mockAlbumApi();
+		vi.stubGlobal("fetch", fetchSpy);
+		renderView();
+
+		await waitFor(() => {
+			expect(screen.getAllByRole("button", { name: "Opcje elementu" })).toHaveLength(3);
+		});
+		await openFirstItemMenu();
+		await userEvent.setup().click(screen.getByRole("menuitem", { name: "Usuń z albumu" }));
+
+		await waitFor(() => {
+			const deletes = fetchSpy.mock.calls.filter(([, init]) => init?.method === "DELETE");
+			expect(deletes).toHaveLength(1);
+		});
+		const [[url]] = fetchSpy.mock.calls.filter(([, init]) => init?.method === "DELETE");
+		expect(url).toBe("/api/app/albums/album-1/items/item-1");
+	});
+
+	it("toasts the no-access message when setting the cover fails with 403", async () => {
+		vi.stubGlobal("fetch", mockAlbumApi(sampleDetail, { patch: 403 }));
+		renderView();
+
+		await waitFor(() => {
+			expect(screen.getAllByRole("button", { name: "Opcje elementu" })).toHaveLength(3);
+		});
+		await openFirstItemMenu();
+		await userEvent.setup().click(screen.getByRole("menuitem", { name: "Ustaw jako okładkę" }));
+
+		await waitFor(() => {
+			expect(mockToast.error).toHaveBeenCalledWith("Brak uprawnień do zarządzania tym albumem");
+		});
+	});
+
+	it("toasts the failure message when removing an item fails", async () => {
+		vi.stubGlobal("fetch", mockAlbumApi(sampleDetail, { remove: 500 }));
+		renderView();
+
+		await waitFor(() => {
+			expect(screen.getAllByRole("button", { name: "Opcje elementu" })).toHaveLength(3);
+		});
+		await openFirstItemMenu();
+		await userEvent.setup().click(screen.getByRole("menuitem", { name: "Usuń z albumu" }));
+
+		await waitFor(() => {
+			expect(mockToast.error).toHaveBeenCalledWith("Nie udało się usunąć elementu z albumu");
+		});
 	});
 });

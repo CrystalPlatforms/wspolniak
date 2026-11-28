@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { IconCheck } from "@tabler/icons-react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { EnrichedPost } from "@/core/feed";
+import type { BookmarksResponse } from "@/api/bookmarks";
+import { bookmarkKeys } from "@/api/bookmarks";
+import {
+	type FeedPage,
+	type PostData,
+	type PostDetailResponse,
+	postKeys,
+	votePostPoll,
+} from "@/api/posts";
 import type { PostPollData } from "@/db/posts/schema";
-
-/** Klucz cache widoku pojedynczego posta (spójny z routes/app/post.$id.tsx). */
-const POST_DETAIL_KEY = (postId: string) => ["posts", postId] as const;
-/** Klucz cache Biblioteki (spójny z bookmarks-list.tsx). */
-const BOOKMARKS_KEY = ["bookmarks", "list"] as const;
 
 /**
  * Zapis liczników i własnego głosu w cache'ach feedu, widoku posta i Biblioteki.
@@ -20,7 +23,7 @@ function patchPostPoll(
 	postId: string,
 	patch: { counts: number[]; myVoteIndex: number | null },
 ): void {
-	const patchPost = (post: EnrichedPost): EnrichedPost => {
+	const patchPost = (post: PostData): PostData => {
 		if (post.id !== postId || !post.poll) return post;
 		return {
 			...post,
@@ -28,44 +31,30 @@ function patchPostPoll(
 		};
 	};
 
-	queryClient.setQueryData<{ data: { poll: PostPollData | null } & Record<string, unknown> }>(
-		POST_DETAIL_KEY(postId),
-		(old) => {
-			if (!old) return old;
-			return { ...old, data: patchPost(old.data as EnrichedPost) };
-		},
-	);
-	queryClient.setQueryData<{ data: EnrichedPost[] }>(BOOKMARKS_KEY, (old) => {
+	queryClient.setQueryData<PostDetailResponse>(postKeys.detail(postId), (old) => {
+		if (!old) return old;
+		return { ...old, data: patchPost(old.data) };
+	});
+	queryClient.setQueryData<BookmarksResponse>(bookmarkKeys.list(), (old) => {
 		if (!old) return old;
 		return { ...old, data: old.data.map(patchPost) };
 	});
-	// Feed to infinite query: strony lecą po kolei w data.pages. Prefiks ["posts"]
-	// łapie też klucz widoku posta ["posts", id] — updater musi umieć odrzucić
-	// kształt bez `pages` (sama podmiana klucza detail powyżej go załatwia).
-	queryClient.setQueriesData<{ pages: { data: EnrichedPost[] }[] }>(
-		{ queryKey: ["posts"], exact: false },
+	// Feed to infinite query: strony lecą po kolei w data.pages. Prefiks rodziny łapie
+	// też klucze, które nie są stronicowaniem (widok posta, edycja) — updater musi umieć
+	// je odrzucić (sama podmiana klucza detail powyżej go załatwia).
+	queryClient.setQueriesData<InfiniteData<FeedPage>>(
+		{ queryKey: postKeys.all, exact: false },
 		(old) => {
 			if (!old || !Array.isArray(old.pages)) return old;
 			return {
 				...old,
 				pages: old.pages.map((page) => ({
 					...page,
-					data: Array.isArray(page.data) ? page.data.map(patchPost) : page.data,
+					data: page.data.map(patchPost),
 				})),
 			};
 		},
 	);
-}
-
-async function votePostPollRequest(postId: string, optionIndex: number) {
-	const res = await fetch(`/api/app/posts/${postId}/poll/vote`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ optionIndex }),
-	});
-	if (!res.ok) throw new Error("Nie udało się zagłosować");
-	const json = (await res.json()) as { data: { counts: number[]; myVoteIndex: number } };
-	return json.data;
 }
 
 /** "1 głos / 2-4 głosy / 5+ głosów" — polska odmiana dla podsumowania ankiety. */
@@ -93,7 +82,7 @@ export function PostPoll({ postId, poll }: PostPollProps) {
 	const queryClient = useQueryClient();
 
 	const vote = useMutation({
-		mutationFn: (optionIndex: number) => votePostPollRequest(postId, optionIndex),
+		mutationFn: (optionIndex: number) => votePostPoll(postId, optionIndex),
 		onMutate: (optionIndex) => {
 			// Optymistycznie: licznik przeskakuje od razu, podświetlenie idzie za mój głos.
 			const counts = poll.counts.map((count, i) => {
@@ -108,8 +97,7 @@ export function PostPoll({ postId, poll }: PostPollProps) {
 		},
 		onError: () => {
 			toast.error("Nie udało się zagłosować");
-			void queryClient.invalidateQueries({ queryKey: ["posts"] });
-			void queryClient.invalidateQueries({ queryKey: POST_DETAIL_KEY(postId) });
+			void queryClient.invalidateQueries({ queryKey: postKeys.all });
 		},
 	});
 

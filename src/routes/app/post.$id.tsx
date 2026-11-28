@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { fetchPost, postKeys } from "@/api/posts";
 import { CommentSection, commentsQueryOptions } from "@/components/app/comment-section";
 import { POST_VIEW_STAGES, PostView } from "@/components/app/post-view";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -20,18 +21,6 @@ function useIsDesktop() {
 	return isDesktop;
 }
 
-interface PostResponse {
-	data: unknown;
-	meta: { imageAccountHash: string };
-}
-
-async function fetchPost(id: string): Promise<PostResponse | null> {
-	const res = await fetch(`/api/app/posts/${id}`);
-	if (res.status === 404) return null;
-	if (!res.ok) throw new Error("Nie udało się pobrać posta");
-	return res.json() as Promise<PostResponse>;
-}
-
 export const Route = createFileRoute("/app/post/$id")({
 	component: PostPage,
 });
@@ -43,7 +32,7 @@ function PostPage() {
 	const isDesktop = useIsDesktop();
 	const [lightboxOpen, setLightboxOpen] = useState(false);
 	const { data: response, isLoading } = useQuery({
-		queryKey: ["posts", id],
+		queryKey: postKeys.detail(id),
 		queryFn: () => fetchPost(id),
 	});
 
@@ -56,9 +45,9 @@ function PostPage() {
 	// Bramka zapamiętana per id posta — nawigacja do innego posta wraca do czekania.
 	const [firstImageLoadedFor, setFirstImageLoadedFor] = useState<string | null>(null);
 
-	const postData = response?.data as { images?: unknown[] } | undefined;
+	const postData = response?.data;
 	const visible = useBootSequence(POST_VIEW_STAGES, {
-		photos: !postData || (postData.images?.length ?? 0) === 0 || firstImageLoadedFor === id,
+		photos: !postData || postData.images.length === 0 || firstImageLoadedFor === id,
 		comments: !commentsQuery.isPending,
 		text: true,
 	});
@@ -96,6 +85,7 @@ function PostPage() {
 			<CommentSection
 				postId={id}
 				currentUserId={session.userId}
+				currentUserName={session.name}
 				currentUserRole={session.role}
 				reveal={visible.comments}
 			/>
@@ -132,7 +122,7 @@ function PostPage() {
 							}}
 						>
 							<PostView
-								post={response.data as never}
+								post={response.data}
 								imageAccountHash={response.meta.imageAccountHash}
 								currentUserId={session.userId}
 								currentUserRole={session.role}
@@ -150,7 +140,7 @@ function PostPage() {
 					{commentSection}
 					<hr className="my-4 border-border" />
 					<PostView
-						post={response.data as never}
+						post={response.data}
 						imageAccountHash={response.meta.imageAccountHash}
 						currentUserId={session.userId}
 						currentUserRole={session.role}

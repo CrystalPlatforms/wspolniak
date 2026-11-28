@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { albumKeys, fetchNewestAlbumCreatedAt } from "@/api/albums";
 
 // Kropka „nowe albumy" przy pozycji „Albumy" (#176). Stan „widziane" per urządzenie
 // (localStorage). Brak timestampu = „nic nie widziane" → kropka świeci też dla
@@ -31,7 +32,7 @@ export function markAlbumsSeen(): void {
 	}
 }
 
-/** Live odczyt: re-aguje na markAlbumsSeen (zdarzenie) i na inne karty (storage). */
+/** Live odczyt: reaguje na markAlbumsSeen (zdarzenie) i na inne karty (storage). */
 export function useAlbumsSeenAtMs(): number | null {
 	const [seenAt, setSeenAt] = useState<number | null>(() => getAlbumsSeenAtMs());
 	useEffect(() => {
@@ -48,20 +49,12 @@ export function useAlbumsSeenAtMs(): number | null {
 	return seenAt;
 }
 
-/**
- * Kropka „new": świeci gdy najnowszy album jest nowszy niż timestamp widzianych
- * (brak timestampu → traktuj jak 0 → kropka widoczna). Dane: GET /api/app/albums/newest.
- */
+/** Kropka świeci, gdy najnowszy album jest nowszy niż timestamp „widzianych". */
 export function useAlbumsNewDot(): boolean {
 	const seenAt = useAlbumsSeenAtMs();
 	const { data } = useQuery({
-		queryKey: ["albums", "newest"],
-		queryFn: async (): Promise<string | null> => {
-			const res = await fetch("/api/app/albums/newest");
-			if (!res.ok) return null;
-			const body = (await res.json()) as { data: { createdAt: string } | null };
-			return body.data?.createdAt ?? null;
-		},
+		queryKey: albumKeys.newest(),
+		queryFn: fetchNewestAlbumCreatedAt,
 		staleTime: 60_000,
 	});
 	if (data === undefined || data === null) return false;

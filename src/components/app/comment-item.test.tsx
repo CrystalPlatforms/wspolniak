@@ -2,9 +2,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CommentThread } from "@/api/comments";
 import { CommentItem } from "./comment-item";
-import type { CommentWithAuthor } from "./comment-section";
 
 function createWrapper() {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -13,7 +12,7 @@ function createWrapper() {
 	};
 }
 
-function makeComment(overrides: Partial<CommentWithAuthor> = {}): CommentWithAuthor {
+function makeComment(overrides: Partial<CommentThread> = {}): CommentThread {
 	return {
 		id: "c-1",
 		postId: "post-1",

@@ -1,164 +1,161 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { InferSelectModel } from "drizzle-orm";
-import type { bookmarks } from "./table";
+// @vitest-environment node
+import { eq } from "drizzle-orm";
+import { seedPost, seedRow, seedUser, setupTestDb, testDb } from "@/test/db";
+import {
+	createBookmark,
+	deleteBookmark,
+	deleteBookmarksByPost,
+	listBookmarksForUser,
+} from "./queries";
+import { bookmarks } from "./table";
 
-vi.mock("@/db/setup", () => ({
-	getDb: vi.fn(),
-}));
+setupTestDb();
 
-import { getDb } from "@/db/setup";
+vi.mock("@/db/setup", async () => {
+	const { testDb } = await import("@/test/db");
+	return { getDb: () => testDb() };
+});
 
-const mockGetDb = vi.mocked(getDb);
+const DAY = 86_400_000;
+const BASE = new Date("2026-07-14T12:00:00Z");
 
-const now = new Date();
+function at(daysAgo: number): Date {
+	return new Date(BASE.getTime() - daysAgo * DAY);
+}
 
-type BookmarkRow = InferSelectModel<typeof bookmarks>;
-
-function mockBookmark(overrides: Partial<BookmarkRow> = {}): BookmarkRow {
-	return {
-		id: "bookmark-1",
-		userId: "user-1",
-		postId: "post-1",
-		createdAt: now,
-		...overrides,
-	};
+function storedBookmarks() {
+	return testDb().select().from(bookmarks).orderBy(bookmarks.createdAt);
 }
 
 describe("createBookmark", () => {
-	function mockInsertChain(returningRows: BookmarkRow[]) {
-		const mockReturning = vi.fn().mockResolvedValue(returningRows);
-		const mockOnConflictDoNothing = vi.fn().mockReturnValue({ returning: mockReturning });
-		const mockValues = vi.fn().mockReturnValue({ onConflictDoNothing: mockOnConflictDoNothing });
-		const mockInsert = vi.fn().mockReturnValue({ values: mockValues });
-		mockGetDb.mockReturnValue({ insert: mockInsert } as never);
-		return { mockValues };
-	}
+	it("stores the bookmark for the user and post and returns the stored row", async () => {
+		const user = await seedUser();
+		const { post } = await seedPost();
 
-	beforeEach(() => {
-		vi.clearAllMocks();
+		const bookmark = await createBookmark({ userId: user.id, postId: post.id });
+
+		expect(bookmark).toMatchObject({ userId: user.id, postId: post.id });
+		expect(await storedBookmarks()).toEqual([bookmark]);
 	});
 
-	it("inserts a bookmark with a generated id for user+post", async () => {
-		const { mockValues } = mockInsertChain([mockBookmark()]);
-		const { createBookmark } = await import("./queries");
+	it("returns null and keeps the single row when the user already bookmarked the post", async () => {
+		const user = await seedUser();
+		const { post } = await seedPost();
+		const first = await createBookmark({ userId: user.id, postId: post.id });
 
-		const result = await createBookmark({ userId: "user-1", postId: "post-1" });
+		const second = await createBookmark({ userId: user.id, postId: post.id });
 
-		expect(mockValues).toHaveBeenCalledWith(
-			expect.objectContaining({
-				id: expect.any(String),
-				userId: "user-1",
-				postId: "post-1",
-			}),
-		);
-		expect(result?.id).toBe("bookmark-1");
+		expect(second).toBeNull();
+		expect(await storedBookmarks()).toEqual([first]);
 	});
 
-	it("returns null when the bookmark already exists (idempotent)", async () => {
-		mockInsertChain([]); // onConflictDoNothing → no rows
-		const { createBookmark } = await import("./queries");
+	it("lets another user bookmark the same post", async () => {
+		const { post } = await seedPost();
+		const ania = await seedUser({ name: "Ania" });
+		const tomek = await seedUser({ name: "Tomek" });
 
-		const result = await createBookmark({ userId: "user-1", postId: "post-1" });
+		await createBookmark({ userId: ania.id, postId: post.id });
+		const bookmark = await createBookmark({ userId: tomek.id, postId: post.id });
 
-		expect(result).toBeNull();
-	});
-});
-
-describe("deleteBookmark", () => {
-	function mockDeleteChain(returningRows: BookmarkRow[]) {
-		const mockReturning = vi.fn().mockResolvedValue(returningRows);
-		const mockWhere = vi.fn().mockReturnValue({ returning: mockReturning });
-		const mockDelete = vi.fn().mockReturnValue({ where: mockWhere });
-		mockGetDb.mockReturnValue({ delete: mockDelete } as never);
-		return { mockWhere };
-	}
-
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("deletes the bookmark for the given user+post and returns it", async () => {
-		const { mockWhere } = mockDeleteChain([mockBookmark()]);
-		const { deleteBookmark } = await import("./queries");
-
-		const result = await deleteBookmark("user-1", "post-1");
-
-		expect(result?.id).toBe("bookmark-1");
-		expect(mockWhere).toHaveBeenCalledTimes(1);
-	});
-
-	it("returns null when the bookmark does not exist", async () => {
-		mockDeleteChain([]);
-		const { deleteBookmark } = await import("./queries");
-
-		const result = await deleteBookmark("user-1", "post-1");
-
-		expect(result).toBeNull();
+		expect(bookmark).toMatchObject({ userId: tomek.id, postId: post.id });
+		expect(await storedBookmarks()).toHaveLength(2);
 	});
 });
 
 describe("listBookmarksForUser", () => {
-	function mockSelectChain(rows: BookmarkRow[]) {
-		const mockOrderBy = vi.fn().mockResolvedValue(rows);
-		const mockWhere = vi.fn().mockReturnValue({ orderBy: mockOrderBy });
-		const mockFrom = vi.fn().mockReturnValue({ where: mockWhere });
-		const mockSelect = vi.fn().mockReturnValue({ from: mockFrom });
-		mockGetDb.mockReturnValue({ select: mockSelect } as never);
-		return { mockWhere };
-	}
+	it("returns only the user's bookmarks, newest first", async () => {
+		const user = await seedUser();
+		const other = await seedUser({ name: "Inna" });
+		const oldest = await seedPost({ description: "najstarszy" });
+		const newest = await seedPost({ description: "najnowszy" });
+		const middle = await seedPost({ description: "środkowy" });
+		const foreign = await seedPost({ description: "cudzy" });
+		await seedRow(bookmarks, {
+			id: "b-old",
+			userId: user.id,
+			postId: oldest.post.id,
+			createdAt: at(3),
+		});
+		await seedRow(bookmarks, {
+			id: "b-new",
+			userId: user.id,
+			postId: newest.post.id,
+			createdAt: at(0),
+		});
+		await seedRow(bookmarks, {
+			id: "b-mid",
+			userId: user.id,
+			postId: middle.post.id,
+			createdAt: at(1),
+		});
+		await seedRow(bookmarks, {
+			id: "b-foreign",
+			userId: other.id,
+			postId: foreign.post.id,
+			createdAt: at(0),
+		});
 
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
+		const result = await listBookmarksForUser(user.id);
 
-	it("returns bookmarks scoped to the user", async () => {
-		const older = mockBookmark({ id: "b-old", createdAt: new Date("2026-01-01") });
-		const newer = mockBookmark({ id: "b-new", createdAt: new Date("2026-06-01") });
-		const { mockWhere } = mockSelectChain([newer, older]);
-		const { listBookmarksForUser } = await import("./queries");
-
-		const result = await listBookmarksForUser("user-1");
-
-		expect(result).toHaveLength(2);
-		expect(mockWhere).toHaveBeenCalledTimes(1);
+		expect(result.map((bookmark) => bookmark.id)).toEqual(["b-new", "b-mid", "b-old"]);
 	});
 
 	it("returns an empty array when the user has no bookmarks", async () => {
-		mockSelectChain([]);
-		const { listBookmarksForUser } = await import("./queries");
+		const user = await seedUser();
+		const other = await seedUser({ name: "Inna" });
+		const { post } = await seedPost();
+		await createBookmark({ userId: other.id, postId: post.id });
 
-		const result = await listBookmarksForUser("user-1");
+		expect(await listBookmarksForUser(user.id)).toEqual([]);
+	});
+});
 
-		expect(result).toEqual([]);
+describe("deleteBookmark", () => {
+	it("removes the user's bookmark and returns it", async () => {
+		const user = await seedUser();
+		const { post } = await seedPost();
+		const bookmark = await createBookmark({ userId: user.id, postId: post.id });
+
+		const deleted = await deleteBookmark(user.id, post.id);
+
+		expect(deleted).toEqual(bookmark);
+		expect(await storedBookmarks()).toEqual([]);
+	});
+
+	it("does not remove another user's bookmark of the same post", async () => {
+		const user = await seedUser();
+		const other = await seedUser({ name: "Inna" });
+		const { post } = await seedPost();
+		const foreign = await createBookmark({ userId: other.id, postId: post.id });
+
+		expect(await deleteBookmark(user.id, post.id)).toBeNull();
+		expect(await storedBookmarks()).toEqual([foreign]);
+	});
+
+	it("returns null when there is nothing to delete", async () => {
+		expect(await deleteBookmark("u-nobody", "p-none")).toBeNull();
 	});
 });
 
 describe("deleteBookmarksByPost", () => {
-	// Kaskada — usuwa zakładki wszystkich userów dla danego posta (#131).
-	function mockDeleteChain() {
-		const mockWhere = vi.fn().mockResolvedValue(undefined);
-		const mockDelete = vi.fn().mockReturnValue({ where: mockWhere });
-		mockGetDb.mockReturnValue({ delete: mockDelete } as never);
-		return { mockWhere };
-	}
+	it("removes every user's bookmark of the post and leaves other posts alone", async () => {
+		const ania = await seedUser({ name: "Ania" });
+		const tomek = await seedUser({ name: "Tomek" });
+		const { post } = await seedPost();
+		const { post: other } = await seedPost({ description: "inny" });
+		await createBookmark({ userId: ania.id, postId: post.id });
+		await createBookmark({ userId: tomek.id, postId: post.id });
+		const kept = await createBookmark({ userId: ania.id, postId: other.id });
 
-	beforeEach(() => {
-		vi.clearAllMocks();
+		await deleteBookmarksByPost(post.id);
+
+		const remaining = await testDb().select().from(bookmarks).where(eq(bookmarks.postId, post.id));
+		expect(remaining).toEqual([]);
+		expect(await listBookmarksForUser(ania.id)).toEqual([kept]);
 	});
 
-	it("deletes every bookmark for the given post (cascade on post delete)", async () => {
-		const { mockWhere } = mockDeleteChain();
-		const { deleteBookmarksByPost } = await import("./queries");
-
-		await deleteBookmarksByPost("post-1");
-
-		expect(mockWhere).toHaveBeenCalledTimes(1);
-	});
-
-	it("resolves without error when no bookmarks exist for the post", async () => {
-		mockDeleteChain();
-		const { deleteBookmarksByPost } = await import("./queries");
-
-		await expect(deleteBookmarksByPost("post-1")).resolves.toBeUndefined();
+	it("resolves when the post has no bookmarks", async () => {
+		await expect(deleteBookmarksByPost("p-none")).resolves.toBeUndefined();
 	});
 });

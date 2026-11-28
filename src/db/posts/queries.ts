@@ -105,23 +105,6 @@ function aggregatePostRows(rows: PostJoinRow[]): PostWithAuthorAndImages[] {
 	return [...postsMap.values()];
 }
 
-export async function listRecentPosts(limit: number): Promise<PostWithAuthorAndImages[]> {
-	const rows = await getDb()
-		.select({
-			post: posts,
-			author: { id: users.id, name: users.name },
-			image: postImages,
-		})
-		.from(posts)
-		.leftJoin(users, eq(posts.authorId, users.id))
-		.leftJoin(postImages, eq(posts.id, postImages.postId))
-		.where(isNull(posts.deletedAt))
-		.orderBy(desc(posts.createdAt), asc(postImages.displayOrder))
-		.limit(limit);
-
-	return aggregatePostRows(rows);
-}
-
 interface PaginatedPostsInput {
 	limit: number;
 	cursor?: { createdAt: string; id: string };

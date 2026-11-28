@@ -9,20 +9,18 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 interface AlbumItemMenuProps {
-	/** "own_image" | "post_photo" — zdjęcie (może być okładką); "video" — bez okładki. */
-	kind: string;
 	/** Prawda, gdy ten element JEST okładką (ukryj „Ustaw jako okładkę"). */
 	isCurrentCover: boolean;
 	onSetCover: () => void;
-	/** Wywoływane po kliknięciu „Ustaw jako okładkę" / „Usuń z albumu". */
+	/** Wywoływane po kliknięciu „Usuń z albumu". */
 	onRemove: () => void;
 }
 /**
- * Menu „⋯" pojedynczego elementu albumu (#173): „Ustaw jako okładkę" (tylko
- * zdjęcia, nie dla bieżącej okładki) + „Usuń z albumu". Prezentacyjne —
- * mutacje i invalidacje siedzą w rodzicu (AlbumView), menu woła callbacki.
+ * Menu „⋯" pojedynczego zdjęcia w albumie (#173): „Ustaw jako okładkę" (nie dla
+ * bieżącej okładki) + „Usuń z albumu". Prezentacyjne — mutacje i invalidacje
+ * siedzą w rodzicu (AlbumView), menu woła callbacki.
  */
-export function AlbumItemMenu({ kind, isCurrentCover, onSetCover, onRemove }: AlbumItemMenuProps) {
+export function AlbumItemMenu({ isCurrentCover, onSetCover, onRemove }: AlbumItemMenuProps) {
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
@@ -36,7 +34,7 @@ export function AlbumItemMenu({ kind, isCurrentCover, onSetCover, onRemove }: Al
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end" className="min-w-44">
-				{kind !== "video" && !isCurrentCover && (
+				{!isCurrentCover && (
 					<DropdownMenuItem onSelect={onSetCover}>Ustaw jako okładkę</DropdownMenuItem>
 				)}
 				<DropdownMenuItem variant="destructive" onSelect={onRemove}>

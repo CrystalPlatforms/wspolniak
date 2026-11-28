@@ -1,29 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { getTableName } from "drizzle-orm";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { getTableName, is } from "drizzle-orm";
+import { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "./schema";
 
-describe("db/schema barrel export", () => {
-	it("exports users table", () => {
-		expect(schema.users).toBeDefined();
-		expect(getTableName(schema.users)).toBe("users");
-	});
+/** Domeny z plikiem `<domena>/table.ts` — każda ich tabela musi trafić do beczki `./schema`. */
+function domainsWithTables(): string[] {
+	return readdirSync(join(import.meta.dirname), { recursive: true, encoding: "utf8" })
+		.filter((entry) => entry.endsWith("/table.ts") && entry.split("/").length === 2)
+		.map((entry) => entry.split("/")[0] ?? "")
+		.sort();
+}
 
-	it("exports instanceConfig table", () => {
-		expect(schema.instanceConfig).toBeDefined();
-		expect(getTableName(schema.instanceConfig)).toBe("instance_config");
-	});
+async function tablesDefinedInDomainFiles(): Promise<string[]> {
+	const names: string[] = [];
+	for (const domain of domainsWithTables()) {
+		const module = (await import(`@/db/${domain}/table.ts`)) as Record<string, unknown>;
+		for (const value of Object.values(module)) {
+			if (is(value, PgTable)) names.push(getTableName(value));
+		}
+	}
+	return names.sort();
+}
 
-	it("does not export removed clients table", () => {
-		expect("clients" in schema).toBe(false);
-	});
+function tablesInBarrel(): string[] {
+	return Object.values(schema)
+		.filter((value) => is(value, PgTable))
+		.map(getTableName)
+		.sort();
+}
 
-	it("does not export removed videos/postVideos tables (Video v2 #194)", () => {
-		expect("videos" in schema).toBe(false);
-		expect("postVideos" in schema).toBe(false);
-	});
-
-	it("exports videoUploadEvents table (#194 — dzienny limit uploadów)", () => {
-		expect(schema.videoUploadEvents).toBeDefined();
-		expect(getTableName(schema.videoUploadEvents)).toBe("video_upload_events");
+describe("db/schema barrel", () => {
+	it("exports every table defined in a domain table.ts — drizzle-kit generates migrations from it", async () => {
+		expect(domainsWithTables().length).toBeGreaterThan(0);
+		expect(tablesInBarrel()).toEqual(await tablesDefinedInDomainFiles());
 	});
 });

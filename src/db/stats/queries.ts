@@ -7,6 +7,7 @@ import { postReactions } from "@/db/post-reactions/table";
 import { postImages, posts } from "@/db/posts/table";
 import { countDeliveriesInWindow } from "@/db/push-delivery-events/queries";
 import { getDb } from "@/db/setup";
+import type { LeaderboardCategory } from "./categories";
 
 const MS_PER_DAY = 86_400_000;
 const WINDOW_7_DAYS_MS = 7 * MS_PER_DAY;
@@ -125,14 +126,6 @@ export async function getStatsSummary(now: Date): Promise<StatsSummary> {
 		windowEnd: now.toISOString(),
 	};
 }
-
-export type LeaderboardCategory =
-	| "posts"
-	| "comments"
-	| "photos"
-	| "reactions"
-	| "mentions-received"
-	| "mentions-made";
 
 export interface LeaderboardEntry {
 	name: string;

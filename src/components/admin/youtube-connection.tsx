@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { IconBrandYoutube } from "@tabler/icons-react";
+import type { YoutubeConnectionStatus } from "@/api/admin";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Loader } from "@/components/ui/loader";
-
-export interface YoutubeConnectionStatus {
-	connected: boolean;
-	channelTitle: string | null;
-}
 
 interface YoutubeConnectionProps {
 	/** Current connection status; undefined while loading. */

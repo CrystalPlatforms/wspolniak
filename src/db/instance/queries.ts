@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db/setup";
+import { DEFAULT_MAINTENANCE_CONFIG } from "./defaults";
 import type { MaintenanceUpdate } from "./schema";
 import { instanceConfig } from "./table";
 
@@ -37,13 +38,6 @@ export async function completeSetup(familyName: string) {
 	if (!row) throw new Error("completeSetup: insert returned no rows");
 	return row;
 }
-
-export const DEFAULT_MAINTENANCE_CONFIG = {
-	enabled: false,
-	message: "Wspólniak jest w trakcie naprawy",
-	subtitle: "Wróć za chwilę",
-	icon: "alert-triangle",
-} as const;
 
 export interface MaintenanceConfig {
 	enabled: boolean;

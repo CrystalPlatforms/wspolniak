@@ -103,7 +103,7 @@ describe("fetchOwnChannel", () => {
 			}),
 		);
 
-		const channel = await fetchOwnChannel("ya29.access", config, fetchFn);
+		const channel = await fetchOwnChannel("ya29.access", fetchFn);
 
 		expect(channel).toEqual({ id: "UC123", title: "Wspólniak Wideo" });
 		const url = new URL(fetchFn.mock.calls[0][0] as string);
@@ -113,7 +113,7 @@ describe("fetchOwnChannel", () => {
 
 	it("throws AppError when the account has no YouTube channel", async () => {
 		const fetchFn = vi.fn().mockResolvedValue(jsonResponse(200, { items: [] }));
-		await expect(fetchOwnChannel("ya29.access", config, fetchFn)).rejects.toThrow(AppError);
+		await expect(fetchOwnChannel("ya29.access", fetchFn)).rejects.toThrow(AppError);
 	});
 
 	it("maps a 403 to a typed AppError, never leaking raw details", async () => {
@@ -122,7 +122,7 @@ describe("fetchOwnChannel", () => {
 				error: { message: "quotaExceeded", errors: [{ reason: "quotaExceeded" }] },
 			}),
 		);
-		await expect(fetchOwnChannel("ya29.access", config, fetchFn)).rejects.toThrow(AppError);
+		await expect(fetchOwnChannel("ya29.access", fetchFn)).rejects.toThrow(AppError);
 	});
 });
 

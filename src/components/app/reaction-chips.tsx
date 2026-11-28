@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { fetchReactionCounts, type ReactionCounts, reactionKeys } from "@/api/reactions";
 import type { ReactionTarget } from "@/db/post-reactions/queries";
 import type { ReactionType } from "@/db/post-reactions/reaction-types";
 import { cn } from "@/lib/utils";
 import { AppleEmoji } from "./apple-emoji";
 import { ReactionsDialog } from "./post-who-reacted";
-import { REACTION_CONFIG, REACTION_ORDER, targetKey, targetUrls } from "./reaction-config";
+import { REACTION_CONFIG, REACTION_ORDER } from "./reaction-config";
 
 interface ReactionChipsProps {
 	target: ReactionTarget;
 }
-
-type CountsRecord = Record<string, number>;
 
 export interface RankedReaction {
 	type: ReactionType;
@@ -26,20 +25,13 @@ const MAX_CHIPS = 3;
  * Ranking reakcji wg liczby (malejąco); remisy w stałej kolejności konfigu.
  * Tylko typy z liczbą > 0.
  */
-export function rankReactions(counts: CountsRecord): RankedReaction[] {
+export function rankReactions(counts: ReactionCounts): RankedReaction[] {
 	return REACTION_ORDER.map((type) => ({ type, count: counts[type] ?? 0 }))
 		.filter((entry) => entry.count > 0)
 		.sort(
 			(a, b) =>
 				b.count - a.count || REACTION_ORDER.indexOf(a.type) - REACTION_ORDER.indexOf(b.type),
 		);
-}
-
-async function fetchCounts(url: string): Promise<CountsRecord> {
-	const res = await fetch(url);
-	if (!res.ok) throw new Error("Failed to fetch reaction counts");
-	const json = (await res.json()) as { data?: CountsRecord };
-	return json.data ?? {};
 }
 
 /**
@@ -49,10 +41,9 @@ async function fetchCounts(url: string): Promise<CountsRecord> {
  */
 export function ReactionChips({ target }: ReactionChipsProps) {
 	const [open, setOpen] = useState(false);
-	const countsKey = [...targetKey(target), "counts"] as const;
 	const { data: counts } = useQuery({
-		queryKey: countsKey,
-		queryFn: () => fetchCounts(targetUrls(target).counts),
+		queryKey: reactionKeys.counts(target),
+		queryFn: () => fetchReactionCounts(target),
 	});
 
 	const ranked = counts ? rankReactions(counts) : [];

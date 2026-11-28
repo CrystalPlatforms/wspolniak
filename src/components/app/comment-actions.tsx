@@ -3,6 +3,9 @@
 import { IconDots, IconPencil, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { apiErrorMessage } from "@/api/client";
+import { commentKeys, deleteComment, updateComment } from "@/api/comments";
+import { postKeys } from "@/api/posts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,26 +31,6 @@ interface CommentActionsProps {
 	body: string;
 }
 
-async function editComment(postId: string, commentId: string, body: string) {
-	const res = await fetch(`/api/app/posts/${postId}/comments/${commentId}`, {
-		method: "PATCH",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ body }),
-	});
-	if (res.status === 403) throw new Error("Brak uprawnień do edycji tego komentarza");
-	if (!res.ok) throw new Error("Nie udało się edytować komentarza");
-	return res.json();
-}
-
-async function deleteComment(postId: string, commentId: string) {
-	const res = await fetch(`/api/app/posts/${postId}/comments/${commentId}`, {
-		method: "DELETE",
-	});
-	if (res.status === 403) throw new Error("Brak uprawnień do usunięcia tego komentarza");
-	if (!res.ok) throw new Error("Nie udało się usunąć komentarza");
-	return res.json();
-}
-
 export function CommentActions({ postId, commentId, body }: CommentActionsProps) {
 	const queryClient = useQueryClient();
 	const [editOpen, setEditOpen] = useState(false);
@@ -56,9 +39,9 @@ export function CommentActions({ postId, commentId, body }: CommentActionsProps)
 	const deleteButtonRef = useRef<HTMLButtonElement>(null);
 
 	const editMutation = useMutation({
-		mutationFn: (newBody: string) => editComment(postId, commentId, newBody),
+		mutationFn: (newBody: string) => updateComment(postId, commentId, { body: newBody }),
 		onSuccess: () => {
-			queryClient.invalidateQueries({ queryKey: ["comments", postId] });
+			queryClient.invalidateQueries({ queryKey: commentKeys.list(postId) });
 			setEditOpen(false);
 		},
 	});
@@ -66,11 +49,24 @@ export function CommentActions({ postId, commentId, body }: CommentActionsProps)
 	const deleteMutation = useMutation({
 		mutationFn: () => deleteComment(postId, commentId),
 		onSuccess: () => {
-			queryClient.invalidateQueries({ queryKey: ["comments", postId] });
-			queryClient.invalidateQueries({ queryKey: ["posts"] });
+			queryClient.invalidateQueries({ queryKey: commentKeys.list(postId) });
+			queryClient.invalidateQueries({ queryKey: postKeys.all });
 			setDeleteOpen(false);
 		},
 	});
+
+	const editError = editMutation.isError
+		? apiErrorMessage(editMutation.error, {
+				forbidden: "Brak uprawnień do edycji tego komentarza",
+				fallback: "Nie udało się edytować komentarza",
+			})
+		: null;
+	const deleteError = deleteMutation.isError
+		? apiErrorMessage(deleteMutation.error, {
+				forbidden: "Brak uprawnień do usunięcia tego komentarza",
+				fallback: "Nie udało się usunąć komentarza",
+			})
+		: null;
 
 	return (
 		<>
@@ -112,9 +108,9 @@ export function CommentActions({ postId, commentId, body }: CommentActionsProps)
 					<DialogHeader>
 						<DialogTitle>Edytuj komentarz</DialogTitle>
 					</DialogHeader>
-					{editMutation.isError && (
+					{editError && (
 						<Alert variant="destructive">
-							<AlertDescription>{editMutation.error.message}</AlertDescription>
+							<AlertDescription>{editError}</AlertDescription>
 						</Alert>
 					)}
 					<Textarea
@@ -155,9 +151,9 @@ export function CommentActions({ postId, commentId, body }: CommentActionsProps)
 						<DialogTitle>Usuń komentarz</DialogTitle>
 						<DialogDescription>Czy na pewno chcesz usunąć ten komentarz?</DialogDescription>
 					</DialogHeader>
-					{deleteMutation.isError && (
+					{deleteError && (
 						<Alert variant="destructive">
-							<AlertDescription>{deleteMutation.error.message}</AlertDescription>
+							<AlertDescription>{deleteError}</AlertDescription>
 						</Alert>
 					)}
 					<DialogFooter className="gap-2 sm:gap-0">

@@ -8,9 +8,8 @@ import { join, resolve } from "node:path";
  *    (moduł, CSS, receptury w komponentach, toggle w ustawieniach).
  * 2. Pliki klienta nie importują modułów, których łańcuch importów sięga
  *    drizzle-orm / @neondatabase (kod serwerowy nie trafia do przeglądarki).
- *    Stałe współdzielone z klientem żyją w wąskich plikach bez zależności DB
- *    (np. db/instance/feature-flags.ts, db/post-reactions/reaction-types.ts),
- *    a klient importuje je po głębokiej ścieżce, nie przez beczkę domeny.
+ *    Klient importuje typy przez `import type`, a stałe współdzielone z serwerem
+ *    z wąskich plików bez dostępu do bazy (np. db/posts/schema.ts) — nigdy z beczki domeny.
  */
 
 // Skanujemy src/ — test żyje bezpośrednio w nim (konwencja testów egzekwujących).
@@ -20,6 +19,7 @@ const SRC_ROOT = import.meta.dirname;
  *  które TanStack Start wysyła do klienta (top-level importy DB wyciekają z nich
  *  do bundle'a jako gołe importy side-effect). */
 const CLIENT_DIRS = [
+	"api",
 	"components",
 	"routes",
 	"pwa",
@@ -28,9 +28,6 @@ const CLIENT_DIRS = [
 	"docs",
 	join("core", "functions"),
 ].map((dir) => join(SRC_ROOT, dir));
-
-/** Serwerowe pliki w katalogach klienta — worker dla sw.js (DO czatu usunięty, #245). */
-const SERVER_FILE_EXCEPTIONS: string[] = [];
 
 function walkFiles(dir: string): string[] {
 	const entries = readdirSync(dir);
@@ -139,7 +136,6 @@ describe("bundle hygiene", () => {
 			(file) =>
 				/\.(ts|tsx)$/.test(file) &&
 				!/\.test\.(ts|tsx)$/.test(file) &&
-				!SERVER_FILE_EXCEPTIONS.includes(file) &&
 				!file.endsWith(import.meta.filename),
 		);
 		const offenders: string[] = [];

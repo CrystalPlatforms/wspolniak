@@ -3,7 +3,15 @@
 import { IconPhotoPlus, IconX } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { ComposerVideoPicker, type PendingVideo } from "@/components/app/composer-video-picker";
+import {
+	addAlbumItems,
+	albumKeys,
+	deleteAlbum,
+	fetchAlbum,
+	removeAlbumItem,
+	updateAlbum,
+} from "@/api/albums";
+import { apiErrorMessage } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -17,109 +25,38 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader } from "@/components/ui/loader";
 import { Skeleton } from "@/components/ui/skeleton";
-import { runVideoUpload, VideoUploadHttpError } from "@/components/video/use-video-upload";
 import { getImageUrl } from "@/images/client";
 import { uploadImages } from "@/images/upload";
 
-interface AlbumItemDto {
-	id: string;
-	kind: string;
-	ref: string;
-	createdAt: string;
-	/** Obecne dla kind = "video" — miniatura i tytuł z YouTube. */
-	video?: { id: string; title: string; thumbnailUrl: string } | null;
-}
+const NO_ACCESS = "Brak uprawnień do zarządzania tym albumem";
+const SAVE_FAILURE = { forbidden: NO_ACCESS, fallback: "Nie udało się zapisać zmian" };
+const ADD_CONTENT_FAILURE = {
+	forbidden: "Nie udało się dodać zawartości do albumu",
+	fallback: "Nie udało się dodać zawartości do albumu",
+};
+const DELETE_FAILURE = {
+	forbidden: "Brak uprawnień do usunięcia tego albumu",
+	fallback: "Nie udało się usunąć albumu",
+};
+const REMOVE_ITEM_FAILURE = "Nie udało się usunąć elementu z albumu";
 
-interface AlbumDetailDto {
-	id: string;
-	title: string;
-	creatorId: string;
-	items: AlbumItemDto[];
-}
-
-interface AlbumDetailResponse {
-	data: AlbumDetailDto;
-	meta: { imageAccountHash: string };
-}
-
-async function fetchAlbumEdit(albumId: string): Promise<AlbumDetailResponse> {
-	const res = await fetch(`/api/app/albums/${albumId}`);
-	if (!res.ok) throw new Error("Nie udało się pobrać albumu");
-	return (await res.json()) as AlbumDetailResponse;
-}
-
-async function patchAlbumTitle(albumId: string, title: string) {
-	const res = await fetch(`/api/app/albums/${albumId}`, {
-		method: "PATCH",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ title }),
-	});
-	if (res.status === 403) throw new Error("Brak uprawnień do zarządzania tym albumem");
-	if (!res.ok) {
-		const json = (await res.json().catch(() => null)) as { error?: string } | null;
-		throw new Error(json?.error ?? "Nie udało się zapisać zmian");
-	}
-	return res.json();
-}
-
-async function deleteAlbumApi(albumId: string) {
-	const res = await fetch(`/api/app/albums/${albumId}`, { method: "DELETE" });
-	if (res.status === 403) throw new Error("Brak uprawnień do usunięcia tego albumu");
-	if (!res.ok) {
-		const json = (await res.json().catch(() => null)) as { error?: string } | null;
-		throw new Error(json?.error ?? "Nie udało się usunąć albumu");
-	}
-	return res.json();
-}
-
-/** Dokłada elementy do albumu (own_image albo video) — POST items. */
-async function addAlbumItems(albumId: string, kind: "own_image" | "video", refs: string[]) {
-	const res = await fetch(`/api/app/albums/${albumId}/items`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ kind, refs }),
-	});
-	if (!res.ok) {
-		const json = (await res.json().catch(() => null)) as { error?: string } | null;
-		throw new Error(json?.error ?? "Nie udało się dodać zawartości do albumu");
-	}
-	return res.json();
-}
-
-/**
- * Nowe wideo → YouTube (sekwencyjnie, postęp przez label) → album_items.
- * 503 z upload-session = YouTube niepołączony → czytelny polski komunikat.
- */
-async function uploadNewVideos(
-	albumId: string,
-	videos: PendingVideo[],
-	onProgressLabel: (label: string | null) => void,
-): Promise<void> {
-	for (const [index, video] of videos.entries()) {
-		try {
-			const uploaded = await runVideoUpload(
-				{ file: video.file, title: video.title, description: null },
-				(p) => {
-					const percent =
-						p.totalBytes === 0 ? 0 : Math.round((p.uploadedBytes / p.totalBytes) * 100);
-					onProgressLabel(`Wideo ${index + 1}/${videos.length} — ${percent}%`);
-				},
-				{ fetchFn: fetch },
-			);
-			await addAlbumItems(albumId, "video", [uploaded.youtubeVideoId]);
-		} catch (e) {
-			if (e instanceof VideoUploadHttpError && e.status === 503) {
-				throw new Error("Podłącz YouTube w panelu admina, aby wgrywać wideo.");
-			}
-			throw e;
-		}
+/** Uruchamia krok zapisu; null = sukces, inaczej polski komunikat błędu tego kroku. */
+async function runStep(
+	run: () => Promise<unknown>,
+	messages: { forbidden: string; fallback: string },
+): Promise<string | null> {
+	try {
+		await run();
+		return null;
+	} catch (error) {
+		return apiErrorMessage(error, messages);
 	}
 }
 
 interface AlbumEditFormProps {
 	albumId: string;
-	/** Callback po zapisie tytułu (parent odświeża widoki). */
-	onSaved: (title: string) => void;
+	/** Callback po zapisie (parent nawiguje do widoku albumu). */
+	onSaved: () => void;
 	/** Callback po usunięciu albumu (parent nawiguje do listy). */
 	onDeleted: () => void;
 	/** Slot na przycisk wstecz w nagłówku (reviza #187). */
@@ -128,29 +65,16 @@ interface AlbumEditFormProps {
 
 /**
  * Ekran „Edytuj album" (reviza #187) — na wzór ekranu tworzenia albumu:
- * nagłówek ze strzałką, mniejszy input tytułu, „Zapisz zmiany" (PATCH) oraz
- * strefa zagrożenia z „Usuń album" (DELETE + dialog potwierdzenia). Zawartość
- * albumu (zdjęcia/wideo) edytuje się per-element w widoku albumu.
+ * nagłówek ze strzałką, mniejszy input tytułu, „Zapisz zmiany" (PATCH tytułu +
+ * nowe zdjęcia) oraz strefa zagrożenia z „Usuń album" (DELETE + dialog
+ * potwierdzenia). Usuwanie istniejących elementów edytuje się per-element.
  */
 export function AlbumEditForm({ albumId, onSaved, onDeleted, backButton }: AlbumEditFormProps) {
 	const { data, isPending, isError } = useQuery({
-		queryKey: ["albums", "detail", albumId],
-		queryFn: () => fetchAlbumEdit(albumId),
+		queryKey: albumKeys.detail(albumId),
+		queryFn: () => fetchAlbum(albumId),
 	});
 	const queryClient = useQueryClient();
-
-	/** Wyciąga istniejący element z albumu (źródło nietknięte — #173). */
-	async function removeExistingItem(itemId: string) {
-		try {
-			const res = await fetch(`/api/app/albums/${albumId}/items/${itemId}`, {
-				method: "DELETE",
-			});
-			if (!res.ok) throw new Error("Nie udało się usunąć elementu z albumu");
-			queryClient.invalidateQueries({ queryKey: ["albums"] });
-		} catch {
-			setSaveError("Nie udało się usunąć elementu z albumu");
-		}
-	}
 	const [title, setTitle] = useState("");
 	const [titleInitialized, setTitleInitialized] = useState(false);
 	const [savePending, setSavePending] = useState(false);
@@ -158,13 +82,13 @@ export function AlbumEditForm({ albumId, onSaved, onDeleted, backButton }: Album
 	const [deleteOpen, setDeleteOpen] = useState(false);
 	const [deletePending, setDeletePending] = useState(false);
 	const [deleteError, setDeleteError] = useState<string | null>(null);
-	/** Label postępu przy „Zapisz zmiany" („Wideo 1/2 — 45%") w trakcie uploadu. */
-	const [savePendingLabel, setSavePendingLabel] = useState<string | null>(null);
-	// Reviza #187: nowe pliki do dodania do albumu (upload przy „Zapisz zmiany").
 	const [pendingPhotos, setPendingPhotos] = useState<File[]>([]);
 	const [pendingPreviews, setPendingPreviews] = useState<string[]>([]);
-	const [pendingVideos, setPendingVideos] = useState<PendingVideo[]>([]);
 	const imageInputRef = useRef<HTMLInputElement>(null);
+
+	function invalidateAlbums() {
+		queryClient.invalidateQueries({ queryKey: albumKeys.all });
+	}
 
 	function handleFilesChange(fileList: FileList | null) {
 		const incoming = Array.from(fileList ?? []);
@@ -181,6 +105,16 @@ export function AlbumEditForm({ albumId, onSaved, onDeleted, backButton }: Album
 		setPendingPreviews(merged.map((f) => URL.createObjectURL(f)));
 	}
 
+	/** Wyciąga istniejący element z albumu (źródło nietknięte — #173). */
+	async function removeExistingItem(itemId: string) {
+		try {
+			await removeAlbumItem(albumId, itemId);
+			invalidateAlbums();
+		} catch {
+			setSaveError(REMOVE_ITEM_FAILURE);
+		}
+	}
+
 	// Tytuł wypełniamy RAZ — po pierwszym załadowaniu (edycja usera nie jest
 	// nadpisywana przez refetch).
 	useEffect(() => {
@@ -190,31 +124,39 @@ export function AlbumEditForm({ albumId, onSaved, onDeleted, backButton }: Album
 		}
 	}, [data, titleInitialized]);
 
+	/** Zapis krokami: tytuł (PATCH), potem nowe zdjęcia (CF Images → POST items). */
+	async function saveChanges(): Promise<string | null> {
+		const renameFailure = await runStep(
+			() => updateAlbum(albumId, { title: title.trim() }),
+			SAVE_FAILURE,
+		);
+		if (renameFailure !== null) return renameFailure;
+		if (pendingPhotos.length === 0) return null;
+		try {
+			const photoIds = await uploadImages(pendingPhotos);
+			return await runStep(
+				() => addAlbumItems(albumId, { kind: "own_image", refs: photoIds }),
+				ADD_CONTENT_FAILURE,
+			);
+		} catch (error) {
+			// Upload ma własne polskie komunikaty (UploadFlowError) — przechodzą bez zmian.
+			return error instanceof Error ? error.message : ADD_CONTENT_FAILURE.fallback;
+		}
+	}
+
 	async function handleSave(event: React.FormEvent) {
 		event.preventDefault();
 		if (!title.trim() || savePending) return;
 		setSaveError(null);
 		setSavePending(true);
-		try {
-			// 1. Tytuł (PATCH) — podstawa zapisu.
-			await patchAlbumTitle(albumId, title.trim());
-
-			// 2. Nowe zdjęcia → CF Images → album_items (own_image).
-			const photoIds = pendingPhotos.length > 0 ? await uploadImages(pendingPhotos) : [];
-			if (photoIds.length > 0) {
-				await addAlbumItems(albumId, "own_image", photoIds);
-			}
-
-			// 3. Nowe wideo → YouTube (sekwencyjnie) → album_items (video).
-			await uploadNewVideos(albumId, pendingVideos, setSavePendingLabel);
-
-			onSaved(title.trim());
-		} catch (e) {
-			setSaveError(e instanceof Error ? e.message : "Nie udało się zapisać zmian");
-		} finally {
-			setSavePending(false);
-			setSavePendingLabel(null);
+		const failure = await saveChanges();
+		setSavePending(false);
+		if (failure !== null) {
+			setSaveError(failure);
+			return;
 		}
+		invalidateAlbums();
+		onSaved();
 	}
 
 	async function handleDelete() {
@@ -222,13 +164,15 @@ export function AlbumEditForm({ albumId, onSaved, onDeleted, backButton }: Album
 		setDeleteError(null);
 		setDeletePending(true);
 		try {
-			await deleteAlbumApi(albumId);
-			onDeleted();
-		} catch (e) {
-			setDeleteError(e instanceof Error ? e.message : "Nie udało się usunąć albumu");
+			await deleteAlbum(albumId);
+		} catch (error) {
+			// Dialog zostaje otwarty — komunikat błędu renderuje się wewnątrz niego.
+			setDeleteError(apiErrorMessage(error, DELETE_FAILURE));
 			setDeletePending(false);
-			setDeleteOpen(false);
+			return;
 		}
+		invalidateAlbums();
+		onDeleted();
 	}
 
 	if (isError) {
@@ -271,49 +215,34 @@ export function AlbumEditForm({ albumId, onSaved, onDeleted, backButton }: Album
 				</p>
 			)}
 
-			{/* Reviza #187: dodawanie zawartości w edycji — zdjęcia i wideo.
-			    Upload rusza przy „Zapisz zmiany". */}
 			<div className="space-y-2">
 				<Label>Zawartość albumu</Label>
-				{/* Istniejące elementy — IconX wyciąga z albumu (źródło nietknięte, #173). */}
 				{data && data.data.items.length > 0 && (
 					<div className="grid max-h-64 grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
-						{data.data.items.map((item) => {
-							const isVideo = item.kind === "video";
-							const src = isVideo
-								? (item.video?.thumbnailUrl ?? "")
-								: getImageUrl({
+						{data.data.items.map((item) => (
+							<div
+								key={item.id}
+								className="relative aspect-square overflow-hidden rounded-md border"
+							>
+								<img
+									src={getImageUrl({
 										accountHash: data.meta.imageAccountHash,
 										cfImageId: item.ref,
 										variant: "thumbnail",
-									});
-							return (
-								<div
-									key={item.id}
-									className="relative aspect-square overflow-hidden rounded-md border"
+									})}
+									alt="Zdjęcie w albumie"
+									className="size-full object-cover"
+								/>
+								<button
+									type="button"
+									onClick={() => removeExistingItem(item.id)}
+									aria-label={`Usuń z albumu: zdjęcie ${item.ref}`}
+									className="absolute right-1 top-1 flex size-6 items-center justify-center rounded-full bg-destructive text-destructive-foreground opacity-90 transition-opacity hover:opacity-100"
 								>
-									<img
-										src={src}
-										alt={isVideo ? (item.video?.title ?? "Wideo") : "Zdjęcie w albumie"}
-										className="size-full object-cover"
-									/>
-									{isVideo && (
-										<span className="absolute bottom-1 left-1 rounded bg-background/80 px-1 text-xs text-foreground">
-											wideo
-											{item.video?.title ? ` · ${item.video.title}` : ""}
-										</span>
-									)}
-									<button
-										type="button"
-										onClick={() => removeExistingItem(item.id)}
-										aria-label={`Usuń z albumu: ${isVideo ? (item.video?.title ?? "wideo") : `zdjęcie ${item.ref}`}`}
-										className="absolute right-1 top-1 flex size-6 items-center justify-center rounded-full bg-destructive text-destructive-foreground opacity-90 transition-opacity hover:opacity-100"
-									>
-										<IconX className="h-3 w-3" aria-hidden="true" />
-									</button>
-								</div>
-							);
-						})}
+									<IconX className="h-3 w-3" aria-hidden="true" />
+								</button>
+							</div>
+						))}
 					</div>
 				)}
 				{data && data.data.items.length === 0 && (
@@ -329,19 +258,16 @@ export function AlbumEditForm({ albumId, onSaved, onDeleted, backButton }: Album
 					onChange={(e) => handleFilesChange(e.target.files)}
 					className="hidden"
 				/>
-				<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start">
-					<Button
-						type="button"
-						variant="outline"
-						className="h-11 w-full sm:h-9"
-						onClick={() => imageInputRef.current?.click()}
-						title={pendingPhotos.length > 0 ? `${pendingPhotos.length} zdjęć` : "Dodaj zdjęcia"}
-					>
-						<IconPhotoPlus className="h-5 w-5" aria-hidden="true" />
-						Dodaj zdjęcia {pendingPhotos.length > 0 ? `(${pendingPhotos.length})` : ""}
-					</Button>
-					<ComposerVideoPicker videos={pendingVideos} onChange={setPendingVideos} />
-				</div>
+				<Button
+					type="button"
+					variant="outline"
+					className="h-11 w-full sm:h-9"
+					onClick={() => imageInputRef.current?.click()}
+					title={pendingPhotos.length > 0 ? `${pendingPhotos.length} zdjęć` : "Dodaj zdjęcia"}
+				>
+					<IconPhotoPlus className="h-5 w-5" aria-hidden="true" />
+					Dodaj zdjęcia {pendingPhotos.length > 0 ? `(${pendingPhotos.length})` : ""}
+				</Button>
 
 				{pendingPreviews.length > 0 && (
 					<div className="grid max-h-64 grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
@@ -372,10 +298,9 @@ export function AlbumEditForm({ albumId, onSaved, onDeleted, backButton }: Album
 
 			<Button type="submit" disabled={!title.trim() || savePending} className="h-11 w-full sm:h-9">
 				<Loader loading={savePending} />
-				{savePending ? (savePendingLabel ?? "Zapisywanie...") : "Zapisz zmiany"}
+				{savePending ? "Zapisywanie..." : "Zapisz zmiany"}
 			</Button>
 
-			{/* Strefa zagrożenia (reviza #187c): usuwanie albumu na ekranie edycji. */}
 			<div className="rounded-md border border-destructive/30 p-4">
 				<p className="mb-2 text-sm text-muted-foreground">
 					Usunięcie albumu skasuje zdjęcia dodane bezpośrednio do albumu. Tej operacji nie można
@@ -397,8 +322,8 @@ export function AlbumEditForm({ albumId, onSaved, onDeleted, backButton }: Album
 						<DialogTitle>Usuń album</DialogTitle>
 						<DialogDescription>
 							Czy na pewno chcesz usunąć album „{data?.data?.title ?? ""}"? Zdjęcia dodane
-							bezpośrednio do albumu zostaną usunięte z Cloudflare, a pożyczone z postów i wideo
-							zostaną na miejscu. Tej operacji nie można cofnąć.
+							bezpośrednio do albumu zostaną usunięte z Cloudflare, a pożyczone z postów zostaną na
+							miejscu. Tej operacji nie można cofnąć.
 						</DialogDescription>
 					</DialogHeader>
 					{deleteError && (

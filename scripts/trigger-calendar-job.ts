@@ -31,8 +31,8 @@ const week = addDaysPoland(today, 7);
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-// env z .dev.vars (DATABASE_*, APP_URL, a do F5: VAPID_*). buildPushDeps czyta
-// tylko VAPID_*, więc ich brak = push pominięty, ale posty powstaną normalnie.
+// env z .dev.vars (DATABASE_*, APP_URL, a do F5: VAPID_*). notifyNewPost czyta
+// z env tylko VAPID_*, więc ich brak = push pominięty, ale posty powstaną normalnie.
 const env = process.env as unknown as Env;
 
 // W skrypcie (Node) proces zakończyłby się przed wysyłką push, więc waitUntil zbiera

@@ -23,11 +23,11 @@ export const createAlbumSchema = z.object({
 export type CreateAlbumRequest = z.infer<typeof createAlbumSchema>;
 
 /**
- * Rodzaje elementów albumu — mirror polimorficznej tabeli `album_items`:
- * `own_image` = wgrane wprost do albumu, `post_photo` = pożyczone z posta
- * (ref = cfImageId), `video` = pożyczone z biblioteki wideo (ref = id wiersza).
+ * Rodzaje elementów albumu — mirror polimorficznej tabeli `album_items`;
+ * w obu `ref` = cfImageId: `own_image` = wgrane wprost do albumu,
+ * `post_photo` = pożyczone z posta.
  */
-export const ALBUM_ITEM_KINDS = ["own_image", "post_photo", "video"] as const;
+export const ALBUM_ITEM_KINDS = ["own_image", "post_photo"] as const;
 export type AlbumItemKind = (typeof ALBUM_ITEM_KINDS)[number];
 
 /** Batch dołączany jednym requestem — mirror limitu kompozytora posta. */
@@ -39,7 +39,7 @@ export const MAX_ALBUM_ITEMS_PER_REQUEST = 10;
  */
 export const MAX_ALBUM_ITEMS = 500;
 
-// POST /albums/:id/items — pożyczenie zdjęcia/wideo albo „Dodaj zdjęcia" (#171/#172).
+// POST /albums/:id/items — pożyczenie zdjęcia z posta albo „Dodaj zdjęcia" (#171).
 export const addAlbumItemsSchema = z.object({
 	kind: z.enum(ALBUM_ITEM_KINDS),
 	refs: z

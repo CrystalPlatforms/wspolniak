@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { InferSelectModel } from "drizzle-orm";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, getTableColumns, isNull, ne } from "drizzle-orm";
+import { users } from "@/db/identity/table";
 import { getDb } from "@/db/setup";
 import { pushSubscriptions } from "./table";
 
@@ -48,11 +49,14 @@ export async function deleteSubscriptionByEndpoint(endpoint: string): Promise<bo
 	return rows.length > 0;
 }
 
+/** Subskrypcje czynnych członków poza `excludeUserId` — usunięci użytkownicy zostawiają
+ * wiersze w tabeli, a ich urządzenia nie mogą dalej dostawać pushy. */
 export async function getActiveSubscriptions(excludeUserId: string): Promise<PushSubscription[]> {
 	return getDb()
-		.select()
+		.select(getTableColumns(pushSubscriptions))
 		.from(pushSubscriptions)
-		.where(ne(pushSubscriptions.userId, excludeUserId));
+		.innerJoin(users, eq(pushSubscriptions.userId, users.id))
+		.where(and(ne(pushSubscriptions.userId, excludeUserId), isNull(users.deletedAt)));
 }
 
 export async function getSubscriptionsByUserId(userId: string): Promise<PushSubscription[]> {

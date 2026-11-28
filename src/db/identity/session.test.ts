@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import {
 	createSessionCookie,
-	SESSION_COOKIE_NAME,
 	SESSION_TTL_SECONDS,
 	sessionCookieOptions,
 	verifySessionCookie,
@@ -60,12 +59,6 @@ describe("session cookie", () => {
 		it("returns null for malformed token", async () => {
 			expect(await verifySessionCookie("not-a-jwt", SECRET)).toBeNull();
 			expect(await verifySessionCookie("", SECRET)).toBeNull();
-		});
-	});
-
-	describe("SESSION_COOKIE_NAME", () => {
-		it("is 'session'", () => {
-			expect(SESSION_COOKIE_NAME).toBe("session");
 		});
 	});
 

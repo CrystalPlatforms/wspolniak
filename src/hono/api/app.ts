@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { listMembersForMentions } from "@/db/identity/queries";
-import { getLeaderboard, type LeaderboardCategory } from "@/db/stats";
+import { getLeaderboard } from "@/db/stats";
+import { LEADERBOARD_CATEGORIES } from "@/db/stats/categories";
 import { createAuthedApi } from "@/hono/factory";
 
 const appEndpoint = createAuthedApi();
@@ -10,15 +11,6 @@ appEndpoint.get("/users", async (c) => {
 	const members = await listMembersForMentions(c.req.query("q"));
 	return c.json({ data: members });
 });
-
-const LEADERBOARD_CATEGORIES: readonly LeaderboardCategory[] = [
-	"posts",
-	"comments",
-	"photos",
-	"reactions",
-	"mentions-received",
-	"mentions-made",
-];
 
 // Publiczny ranking dla wszystkich zalogowanych — jedna odpowiedź ze wszystkimi
 // 6 kategoriami (1 fetch). limit domyślnie 3, max 20 (obrona przed nadużyciem).

@@ -2,24 +2,9 @@
 
 import { IconBookmark } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { PostCard, type PostCardPost } from "@/components/app/post-card";
+import { bookmarkKeys, fetchBookmarks } from "@/api/bookmarks";
+import { PostCard } from "@/components/app/post-card";
 import { PENDING_SKELETONS, PostCardSkeleton } from "@/components/app/post-card-skeleton";
-
-/** Współdzielony klucz zapytania o pełną listę zapisanych postów (strona Biblioteka). */
-const BOOKMARKED_POSTS_KEY = ["bookmarks", "list"] as const;
-
-/** Odpowiedź GET /api/app/bookmarks — pełne posty + hash konta zdjęć. */
-interface BookmarksResponse {
-	data: PostCardPost[];
-	meta: { imageAccountHash: string };
-}
-
-/** Pobiera zapisane posty zalogowanego użytkownika (najnowsze pierwsze) z hashem konta zdjęć. */
-async function fetchBookmarkedPosts(): Promise<BookmarksResponse> {
-	const res = await fetch("/api/app/bookmarks");
-	if (!res.ok) throw new Error("Nie udało się pobrać zapisanych postów");
-	return (await res.json()) as BookmarksResponse;
-}
 
 interface BookmarksListProps {
 	currentUserId: string;
@@ -33,8 +18,8 @@ interface BookmarksListProps {
  */
 export function BookmarksList({ currentUserId, currentUserRole }: BookmarksListProps) {
 	const { data, isPending } = useQuery({
-		queryKey: BOOKMARKED_POSTS_KEY,
-		queryFn: fetchBookmarkedPosts,
+		queryKey: bookmarkKeys.list(),
+		queryFn: fetchBookmarks,
 	});
 
 	if (isPending) {

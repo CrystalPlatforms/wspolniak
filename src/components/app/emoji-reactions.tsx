@@ -1,37 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+	fetchMyReaction,
+	type MyReaction,
+	reactionKeys,
+	setReaction,
+	unsetReaction,
+} from "@/api/reactions";
 import type { ReactionTarget } from "@/db/post-reactions/queries";
-import type { ReactionType } from "@/db/post-reactions/table";
+import type { ReactionType } from "@/db/post-reactions/reaction-types";
 import { EmojiReactionPicker } from "./emoji-reaction-picker";
-import { targetKey, targetUrls } from "./reaction-config";
 
 interface EmojiReactionsProps {
 	target: ReactionTarget;
-}
-
-type MyReaction = { reactionType: ReactionType } | null;
-
-async function fetchMyReaction(url: string): Promise<MyReaction> {
-	const res = await fetch(url);
-	if (!res.ok) throw new Error("Failed to fetch reaction");
-	const json = (await res.json()) as { data: MyReaction };
-	return json.data;
-}
-
-async function postReaction(url: string, reactionType: ReactionType) {
-	const res = await fetch(url, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ reactionType }),
-	});
-	if (!res.ok) throw new Error("Failed to set reaction");
-	return res.json();
-}
-
-async function deleteReactionRequest(url: string) {
-	const res = await fetch(url, { method: "DELETE" });
-	if (!res.ok) throw new Error("Failed to remove reaction");
-	return res.json();
 }
 
 /**
@@ -42,22 +23,21 @@ async function deleteReactionRequest(url: string) {
  */
 export function EmojiReactions({ target }: EmojiReactionsProps) {
 	const queryClient = useQueryClient();
-	const urls = targetUrls(target);
-	const myKey = [...targetKey(target), "mine"] as const;
+	const myKey = reactionKeys.mine(target);
 
 	const { data: myReaction } = useQuery({
 		queryKey: myKey,
-		queryFn: () => fetchMyReaction(urls.myReaction),
+		queryFn: () => fetchMyReaction(target),
 	});
 
 	const mutation = useMutation<
-		unknown,
+		void,
 		Error,
 		ReactionType | null,
 		{ previous: MyReaction | undefined }
 	>({
 		mutationFn: (reactionType) =>
-			reactionType ? postReaction(urls.counts, reactionType) : deleteReactionRequest(urls.counts),
+			reactionType ? setReaction(target, { reactionType }) : unsetReaction(target),
 		onMutate: async (reactionType) => {
 			await queryClient.cancelQueries({ queryKey: myKey });
 			const previous = queryClient.getQueryData<MyReaction>(myKey);
@@ -73,7 +53,7 @@ export function EmojiReactions({ target }: EmojiReactionsProps) {
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: myKey });
 			// Chipsy liczników (ReactionChips) — odśwież po dodaniu/zdjęciu reakcji.
-			queryClient.invalidateQueries({ queryKey: [...targetKey(target), "counts"] });
+			queryClient.invalidateQueries({ queryKey: reactionKeys.counts(target) });
 		},
 	});
 

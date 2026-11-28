@@ -4,33 +4,27 @@ import { IconMailQuestion, IconPencil, IconPlus, IconTrash } from "@tabler/icons
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import {
+	type CalendarEventDTO,
+	calendarKeys,
+	createCalendarEvent,
+	deleteCalendarEvent,
+	fetchCalendarEvents,
+	updateCalendarEvent,
+} from "@/api/calendar";
 import { CalendarGrid, formatEventDate } from "@/components/app/calendar-grid";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Loader } from "@/components/ui/loader";
-
-interface CalendarEventDTO {
-	id: string;
-	title: string;
-	description: string | null;
-	day: number;
-	month: number;
-}
+import type { CreateCalendarEventRequest } from "@/db/calendar";
 
 interface EventForm {
 	title: string;
 	description: string;
 	day: string;
 	month: string;
-}
-
-interface EventInput {
-	title: string;
-	description: string | null;
-	day: number;
-	month: number;
 }
 
 const EMPTY_FORM: EventForm = { title: "", description: "", day: "", month: "" };
@@ -44,7 +38,7 @@ function eventToForm(event: CalendarEventDTO): EventForm {
 	};
 }
 
-function formToInput(form: EventForm): EventInput {
+function formToInput(form: EventForm): CreateCalendarEventRequest {
 	return {
 		title: form.title.trim(),
 		description: form.description.trim() || null,
@@ -69,65 +63,33 @@ function CalendarPage() {
 	const [deleting, setDeleting] = useState<CalendarEventDTO | null>(null);
 
 	const eventsQuery = useQuery({
-		queryKey: ["app", "calendar"],
-		queryFn: async (): Promise<CalendarEventDTO[]> => {
-			const res = await fetch("/api/app/calendar");
-			if (!res.ok) throw new Error("Nie udało się pobrać wydarzeń");
-			const json = (await res.json()) as { data: CalendarEventDTO[] };
-			return json.data;
-		},
+		queryKey: calendarKeys.events,
+		queryFn: fetchCalendarEvents,
 	});
 
 	const createMutation = useMutation({
-		mutationFn: async (input: EventInput) => {
-			const res = await fetch("/api/admin/calendar", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(input),
-			});
-			if (!res.ok) {
-				const err = (await res.json()) as { error: string };
-				throw new Error(err.error);
-			}
-			return res.json() as Promise<{ data: CalendarEventDTO }>;
-		},
+		mutationFn: createCalendarEvent,
 		onSuccess: async () => {
 			setAddForm(EMPTY_FORM);
 			setAddOpen(false);
-			await queryClient.invalidateQueries({ queryKey: ["app", "calendar"] });
+			await queryClient.invalidateQueries({ queryKey: calendarKeys.events });
 		},
 	});
 
 	const updateMutation = useMutation({
-		mutationFn: async ({ id, input }: { id: string; input: EventInput }) => {
-			const res = await fetch(`/api/admin/calendar/${id}`, {
-				method: "PATCH",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(input),
-			});
-			if (!res.ok) {
-				const err = (await res.json()) as { error: string };
-				throw new Error(err.error);
-			}
-			return res.json() as Promise<{ data: CalendarEventDTO }>;
-		},
+		mutationFn: ({ id, input }: { id: string; input: CreateCalendarEventRequest }) =>
+			updateCalendarEvent(id, input),
 		onSuccess: async () => {
 			setEditing(null);
-			await queryClient.invalidateQueries({ queryKey: ["app", "calendar"] });
+			await queryClient.invalidateQueries({ queryKey: calendarKeys.events });
 		},
 	});
 
 	const deleteMutation = useMutation({
-		mutationFn: async (id: string) => {
-			const res = await fetch(`/api/admin/calendar/${id}`, { method: "DELETE" });
-			if (!res.ok) {
-				const err = (await res.json()) as { error: string };
-				throw new Error(err.error);
-			}
-		},
+		mutationFn: deleteCalendarEvent,
 		onSuccess: async () => {
 			setDeleting(null);
-			await queryClient.invalidateQueries({ queryKey: ["app", "calendar"] });
+			await queryClient.invalidateQueries({ queryKey: calendarKeys.events });
 		},
 	});
 

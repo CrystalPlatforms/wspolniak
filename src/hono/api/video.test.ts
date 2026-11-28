@@ -7,19 +7,20 @@ vi.mock("@/db/identity/queries", () => ({
 	resolveSessionUser: vi.fn(),
 }));
 
-vi.mock("@/core/youtube", () => ({
+// youtubeConfig zostaje prawdziwe (czyste mapowanie env) — mockujemy tylko rozmowy
+// z Google i kryptografię tokenu.
+vi.mock("@/core/youtube/oauth", () => ({
 	buildAuthorizationUrl: vi.fn(),
 	createState: vi.fn(),
 	verifyState: vi.fn(),
 	exchangeCodeForTokens: vi.fn(),
 	fetchOwnChannel: vi.fn(),
+	refreshAccessToken: vi.fn(),
+}));
+vi.mock("@/core/youtube/crypto", () => ({
 	importEncryptionKey: vi.fn(),
 	encryptRefreshToken: vi.fn(),
 	decryptRefreshToken: vi.fn(),
-	refreshAccessToken: vi.fn(),
-	startResumableUpload: vi.fn(),
-	forwardChunk: vi.fn(),
-	deleteVideo: vi.fn(),
 }));
 
 vi.mock("@/db/instance", () => ({
@@ -29,15 +30,14 @@ vi.mock("@/db/instance", () => ({
 	getYoutubeRefreshToken: vi.fn(),
 }));
 
+import { encryptRefreshToken, importEncryptionKey } from "@/core/youtube/crypto";
 import {
 	buildAuthorizationUrl,
 	createState,
-	encryptRefreshToken,
 	exchangeCodeForTokens,
 	fetchOwnChannel,
-	importEncryptionKey,
 	verifyState,
-} from "@/core/youtube";
+} from "@/core/youtube/oauth";
 import { clearYoutubeConnection, getYoutubeConnection, setYoutubeConnection } from "@/db/instance";
 import videoEndpoint from "./video";
 
@@ -218,7 +218,7 @@ describe("GET /api/video/oauth/callback", () => {
 		expect(res.headers.get("location")).toContain("youtube=connected");
 
 		expect(mockExchange).toHaveBeenCalledWith("the-code", expect.any(Object));
-		expect(mockFetchChannel).toHaveBeenCalledWith("ya29.access", expect.any(Object));
+		expect(mockFetchChannel).toHaveBeenCalledWith("ya29.access");
 		expect(mockEncrypt).toHaveBeenCalledWith("1//refresh", "crypto-key");
 		expect(mockSet).toHaveBeenCalledWith({
 			channelId: "UC1",

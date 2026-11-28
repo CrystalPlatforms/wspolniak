@@ -86,8 +86,8 @@ albumsEndpoint.get("/:id", async (c) => {
 });
 
 // POST /albums/:id/items — dokłada elementy do albumu (#171): pożyczone zdjęcia
-// z postów (post_photo), wideo (#172, video) albo własne zdjęcia (own_image,
-// akcja „Dodaj zdjęcia"). Duplikat (album, kind, ref) — cichy no-op (unique idx).
+// z postów (post_photo) albo własne zdjęcia (own_image, akcja „Dodaj zdjęcia").
+// Duplikat (album, kind, ref) — cichy no-op (unique idx).
 // Mutacja: tylko twórca albumu albo admin (pełna matryca uprawnień — F4).
 albumsEndpoint.post("/:id/items", async (c) => {
 	const user = c.get("user");
@@ -110,8 +110,8 @@ albumsEndpoint.post("/:id/items", async (c) => {
 });
 
 // PATCH /albums/:id — zmiana nazwy i/lub ręcznej okładki (#173). Mutacja dla
-// twórcy albo admina. Okładka musi wskazywać ZDJĘCIE z TEGO albumu (wideo i
-// elementy cudzych albumów → 400); walidacja na warstwie API, zapis w domenie.
+// twórcy albo admina. Okładka musi wskazywać element z TEGO albumu (elementy
+// cudzych albumów → 400); walidacja na warstwie API, zapis w domenie.
 albumsEndpoint.patch("/:id", async (c) => {
 	const user = c.get("user");
 	const albumId = c.req.param("id");
@@ -125,11 +125,8 @@ albumsEndpoint.patch("/:id", async (c) => {
 
 	const { title, coverItemId } = data;
 
-	if (coverItemId !== undefined) {
-		const coverItem = detail.items.find((item) => item.id === coverItemId);
-		if (!coverItem || coverItem.kind === "video") {
-			return c.json({ error: "Okładka musi być zdjęciem z tego albumu" }, 400);
-		}
+	if (coverItemId !== undefined && !detail.items.some((item) => item.id === coverItemId)) {
+		return c.json({ error: "Okładka musi być zdjęciem z tego albumu" }, 400);
 	}
 
 	if (title !== undefined) {
@@ -143,10 +140,10 @@ albumsEndpoint.patch("/:id", async (c) => {
 });
 
 // DELETE /albums/:id — usuwa album (#173). Zdjęcia WŁASNE (own_image) są
-// kasowane z Cloudflare Images (wzorzec z video.ts: zasób zewnętrzny PRZED
-// bazą, żeby awaria CF nie zostawiała leaku); pożyczone elementy (post_photo,
-// video) NIE są ruszane — feed bezpieczny. Response zawiera listę usuniętych
-// cfImageId (weryfikacja HITL w dashboardzie CF).
+// kasowane z Cloudflare Images (zasób zewnętrzny PRZED bazą, żeby awaria CF
+// nie zostawiała leaku); pożyczone elementy (post_photo) NIE są ruszane —
+// feed bezpieczny. Response zawiera listę usuniętych cfImageId (weryfikacja
+// HITL w dashboardzie CF).
 albumsEndpoint.delete("/:id", async (c) => {
 	const user = c.get("user");
 	const albumId = c.req.param("id");
@@ -169,8 +166,8 @@ albumsEndpoint.delete("/:id", async (c) => {
 });
 
 // DELETE /albums/:id/items/:itemId — wyciąga element z albumu (#173) bez
-// dotykania źródła: post z tym zdjęciem działa dalej, wideo zostaje
-// w bibliotece. Tylko twórca albo admin (matryca uprawnień F4).
+// dotykania źródła: post z tym zdjęciem działa dalej. Tylko twórca albo
+// admin (matryca uprawnień F4).
 albumsEndpoint.delete("/:id/items/:itemId", async (c) => {
 	const user = c.get("user");
 	const albumId = c.req.param("id");
@@ -190,9 +187,8 @@ albumsEndpoint.delete("/:id/items/:itemId", async (c) => {
 // dopiero, gdy writer ZIP-a do niego dochodzi (stała pamięć w Workerze).
 // client-zip pakuje metodą store: JPEG jest już skompresowany, CPU ≈ 0.
 albumsEndpoint.get("/:id/photos.zip", async (c) => {
-	const detail = await orNotFound(getAlbumById(c.req.param("id")));
+	const { items: photos, title } = await orNotFound(getAlbumById(c.req.param("id")));
 
-	const photos = detail.items.filter((item) => item.kind !== "video");
 	if (photos.length === 0) {
 		return c.json({ error: "Ten album nie ma zdjęć do pobrania" }, 404);
 	}
@@ -212,7 +208,7 @@ albumsEndpoint.get("/:id/photos.zip", async (c) => {
 	return new Response(zip.body, {
 		headers: {
 			"Content-Type": "application/zip",
-			"Content-Disposition": contentDispositionAttachment(albumZipFilename(detail.title)),
+			"Content-Disposition": contentDispositionAttachment(albumZipFilename(title)),
 		},
 	});
 });

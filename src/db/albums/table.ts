@@ -5,7 +5,7 @@ import { index, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-cor
 /**
  * Album rodzinny (#170): tytuł ≤100 znaków (limit wymusza Zod w schema.ts),
  * twórca = właściciel (creator-or-admin w mutacjach od F4). Bez FK — konwencja
- * repo (kaskady w aplikacji, jak bookmarks/post_videos). Indeks created_at
+ * repo (kaskady w aplikacji, jak w bookmarks). Indeks created_at
  * obsługuje listę kafelków newest-first.
  */
 export const albums = pgTable(
@@ -26,8 +26,7 @@ export const albums = pgTable(
 );
 
 /**
- * Element albumu — polimorficzny: kind ∈ {own_image, post_photo, video},
- * ref = cfImageId (zdjęcia własne i z postów) albo id wiersza wideos (YouTube).
+ * Element albumu — polimorficzny: kind ∈ {own_image, post_photo}, ref = cfImageId.
  * Unikalność (album, kind, ref) blokuje duplikaty. Bez FK — czyszczenie w
  * aplikacji; created_at = kolejność dodawania (brak kolumny position).
  */

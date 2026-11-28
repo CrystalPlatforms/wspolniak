@@ -9,6 +9,10 @@ vi.mock("@/db/posts/queries", () => ({
 	getPostById: vi.fn(),
 }));
 
+vi.mock("@/db/comments/queries", () => ({
+	getCommentById: vi.fn(),
+}));
+
 vi.mock("@/db/post-reactions/queries", () => ({
 	upsertReaction: vi.fn(),
 	deleteReaction: vi.fn(),
@@ -17,6 +21,7 @@ vi.mock("@/db/post-reactions/queries", () => ({
 	getReactionsWithUsers: vi.fn(),
 }));
 
+import { getCommentById } from "@/db/comments/queries";
 import {
 	deleteReaction,
 	getReactionCounts,
@@ -29,6 +34,7 @@ import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
 import reactionsEndpoint from "./post-reactions";
 
 const mockGetPost = vi.mocked(getPostById);
+const mockGetComment = vi.mocked(getCommentById);
 const mockUpsertReaction = vi.mocked(upsertReaction);
 const mockGetReactionCounts = vi.mocked(getReactionCounts);
 const mockGetUserReaction = vi.mocked(getUserReaction);
@@ -75,6 +81,23 @@ const sampleReaction = {
 	createdAt: now,
 	updatedAt: now,
 };
+
+const sampleComment = {
+	id: "comment-1",
+	postId: "post-1",
+	authorId: "u2",
+	body: "Fajne!",
+	parentId: null,
+	deletedAt: null,
+	createdAt: now,
+	updatedAt: now,
+};
+
+/** Post i komentarz z tras komentarzowych istnieją — reakcje dotyczą istniejącego celu. */
+function existingCommentTarget() {
+	mockGetPost.mockResolvedValue(samplePost);
+	mockGetComment.mockResolvedValue(sampleComment);
+}
 
 describe("POST /api/app/posts/:postId/reactions", () => {
 	beforeEach(() => {
@@ -364,6 +387,7 @@ describe("POST /api/app/posts/:postId/comments/:commentId/reactions", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
+		existingCommentTarget();
 	});
 
 	it("creates a COMMENT reaction with valid input", async () => {
@@ -424,6 +448,7 @@ describe("DELETE /api/app/posts/:postId/comments/:commentId/reactions", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
+		existingCommentTarget();
 	});
 
 	it("deletes the user reaction for a comment", async () => {
@@ -450,6 +475,7 @@ describe("GET /api/app/posts/:postId/comments/:commentId/reactions", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
+		existingCommentTarget();
 	});
 
 	it("returns reaction counts for a comment", async () => {
@@ -478,6 +504,7 @@ describe("GET /api/app/posts/:postId/comments/:commentId/my-reaction", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
+		existingCommentTarget();
 	});
 
 	it("returns the user reaction for a comment", async () => {
@@ -517,6 +544,7 @@ describe("GET /api/app/posts/:postId/comments/:commentId/reactions/users", () =>
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
+		existingCommentTarget();
 	});
 
 	it("returns reaction users list for a comment", async () => {
@@ -548,5 +576,73 @@ describe("GET /api/app/posts/:postId/comments/:commentId/reactions/users", () =>
 			postId: "post-1",
 			commentId: "comment-1",
 		});
+	});
+});
+
+// Cel weryfikowany jak w trasie odpowiedzi: post i komentarz muszą istnieć, a komentarz
+// należeć do tego posta — inaczej reakcje lądowałyby na nieistniejących już obiektach.
+describe("comment-target routes — missing or foreign target", () => {
+	const routes = [
+		[
+			"POST reactions",
+			"/api/app/posts/post-1/comments/comment-1/reactions",
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ reactionType: "heart" }),
+			},
+		],
+		[
+			"DELETE reactions",
+			"/api/app/posts/post-1/comments/comment-1/reactions",
+			{ method: "DELETE" },
+		],
+		["GET reactions", "/api/app/posts/post-1/comments/comment-1/reactions", {}],
+		["GET my-reaction", "/api/app/posts/post-1/comments/comment-1/my-reaction", {}],
+		["GET users", "/api/app/posts/post-1/comments/comment-1/reactions/users", {}],
+	] as const;
+
+	const reactionQueries = [
+		mockUpsertReaction,
+		mockDeleteReaction,
+		mockGetReactionCounts,
+		mockGetUserReaction,
+		mockGetReactionsWithUsers,
+	];
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
+		existingCommentTarget();
+	});
+
+	async function expectNotFoundWithoutReaction(path: string, init: RequestInit) {
+		const api = createApi();
+		const res = await api.request(path, authedRequest(path, init), env);
+
+		expect(res.status).toBe(404);
+		expect(reactionQueries.every((query) => query.mock.calls.length === 0)).toBe(true);
+	}
+
+	it.each(routes)("%s → 404 when the post does not exist", async (_label, path, init) => {
+		mockGetPost.mockResolvedValue(null);
+
+		await expectNotFoundWithoutReaction(path, init);
+
+		expect(mockGetComment).not.toHaveBeenCalled();
+	});
+
+	it.each(routes)("%s → 404 when the comment does not exist", async (_label, path, init) => {
+		mockGetComment.mockResolvedValue(null);
+
+		await expectNotFoundWithoutReaction(path, init);
+	});
+
+	it.each(
+		routes,
+	)("%s → 404 when the comment belongs to another post", async (_label, path, init) => {
+		mockGetComment.mockResolvedValue({ ...sampleComment, postId: "other-post" });
+
+		await expectNotFoundWithoutReaction(path, init);
 	});
 });

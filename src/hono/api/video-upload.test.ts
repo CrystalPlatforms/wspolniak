@@ -2,32 +2,44 @@
 import type { ExecutionContext } from "hono";
 import { Hono } from "hono";
 import { AppError } from "@/core/errors";
+import { decryptRefreshToken, importEncryptionKey } from "@/core/youtube/crypto";
+import { refreshAccessToken } from "@/core/youtube/oauth";
+import { forwardChunk, startResumableUpload } from "@/core/youtube/upload";
+import { deleteVideo as deleteYoutubeVideo } from "@/core/youtube/videos";
+import { getYoutubeRefreshToken } from "@/db/instance";
+import { countTodayUTC, DAILY_VIDEO_LIMIT, logUploadEvent } from "@/db/video-uploads";
 import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
+import videoEndpoint from "./video";
 
 vi.mock("@/db/identity/queries", () => ({
 	resolveSessionUser: vi.fn(),
 }));
 
-vi.mock("@/core/youtube", () => ({
+vi.mock("@/db/instance", () => ({
+	getYoutubeRefreshToken: vi.fn(),
+}));
+
+// Prawdziwy connection.ts (token + cache) — mockujemy tylko jego granice: bazę,
+// kryptografię, Google (refresh, upload, delete).
+vi.mock("@/core/youtube/oauth", () => ({
 	buildAuthorizationUrl: vi.fn(),
 	createState: vi.fn(),
 	verifyState: vi.fn(),
 	exchangeCodeForTokens: vi.fn(),
 	fetchOwnChannel: vi.fn(),
+	refreshAccessToken: vi.fn(),
+}));
+vi.mock("@/core/youtube/crypto", () => ({
 	importEncryptionKey: vi.fn(),
 	encryptRefreshToken: vi.fn(),
 	decryptRefreshToken: vi.fn(),
-	refreshAccessToken: vi.fn(),
+}));
+vi.mock("@/core/youtube/upload", () => ({
 	startResumableUpload: vi.fn(),
 	forwardChunk: vi.fn(),
-	deleteVideo: vi.fn(),
 }));
-
-vi.mock("@/db/instance", () => ({
-	getYoutubeConnection: vi.fn(),
-	setYoutubeConnection: vi.fn(),
-	clearYoutubeConnection: vi.fn(),
-	getYoutubeRefreshToken: vi.fn(),
+vi.mock("@/core/youtube/videos", () => ({
+	deleteVideo: vi.fn(),
 }));
 
 // Schematy i limity zostają prawdziwe — mockujemy tylko dostęp do bazy.
@@ -35,18 +47,6 @@ vi.mock("@/db/video-uploads", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@/db/video-uploads")>();
 	return { ...actual, countTodayUTC: vi.fn(), logUploadEvent: vi.fn() };
 });
-
-import {
-	decryptRefreshToken,
-	deleteVideo as deleteYoutubeVideo,
-	forwardChunk,
-	importEncryptionKey,
-	refreshAccessToken,
-	startResumableUpload,
-} from "@/core/youtube";
-import { getYoutubeRefreshToken } from "@/db/instance";
-import { countTodayUTC, DAILY_VIDEO_LIMIT, logUploadEvent } from "@/db/video-uploads";
-import videoEndpoint from "./video";
 
 const mockDecrypt = vi.mocked(decryptRefreshToken);
 const mockImportKey = vi.mocked(importEncryptionKey);
@@ -82,12 +82,39 @@ const jsonInit = (method: string, body: string): RequestInit => ({
 	body,
 });
 
+function uploadSessionBody(overrides: Record<string, unknown> = {}) {
+	return JSON.stringify({
+		title: "Wakacje",
+		description: "Opis",
+		size: 1000,
+		mime: "video/mp4",
+		...overrides,
+	});
+}
+
+function chunkHeaders(range: string, session = "https://session.url/abc") {
+	return { "content-range": range, "x-upload-session": session };
+}
+
+function chunkRequest(range: string, session?: string) {
+	return {
+		method: "PUT",
+		headers: chunkHeaders(range, session),
+		body: new Uint8Array(100),
+	};
+}
+
 function memberSession() {
 	mockSessionUser({ userId: "u2", name: "Kasia", role: "member" });
 }
 
-function connectedYoutube() {
-	mockGetToken.mockResolvedValue({ encryptedRefreshToken: "enc", channelId: "UC1" });
+/**
+ * Połączony kanał: refresh token `encrypted` w bazie rozszyfrowuje się do refresh-token,
+ * a Google wydaje "ya29". Cache access tokenu jest kluczowany szyfrogramem — test, który
+ * liczy odświeżenia, podaje własną wartość, żeby nie dziedziczyć tokenu z innych testów.
+ */
+function connectedYoutube(encrypted = "enc") {
+	mockGetToken.mockResolvedValue({ encryptedRefreshToken: encrypted, channelId: "UC1" });
 	mockImportKey.mockResolvedValue("key" as unknown as CryptoKey);
 	mockDecrypt.mockResolvedValue("refresh-token");
 	mockRefresh.mockResolvedValue({ accessToken: "ya29", expiresIn: 3600 });
@@ -99,16 +126,6 @@ beforeEach(() => {
 });
 
 describe("POST /api/video/upload-session", () => {
-	function uploadSessionBody(overrides: Record<string, unknown> = {}) {
-		return JSON.stringify({
-			title: "Wakacje",
-			description: "Opis",
-			size: 1000,
-			mime: "video/mp4",
-			...overrides,
-		});
-	}
-
 	beforeEach(() => {
 		mockCountToday.mockResolvedValue(0);
 		connectedYoutube();
@@ -124,7 +141,6 @@ describe("POST /api/video/upload-session", () => {
 		expect(mockStartUpload).toHaveBeenCalledWith(
 			"ya29",
 			expect.objectContaining({ title: "Wakacje", size: 1000 }),
-			expect.any(Object),
 		);
 	});
 
@@ -198,10 +214,6 @@ describe("POST /api/video/upload-session", () => {
 });
 
 describe("PUT /api/video/upload-chunk", () => {
-	function chunkHeaders(range: string, session = "https://session.url/abc") {
-		return { "content-range": range, "x-upload-session": session };
-	}
-
 	beforeEach(() => {
 		connectedYoutube();
 	});
@@ -209,11 +221,7 @@ describe("PUT /api/video/upload-chunk", () => {
 	it("forwards a chunk and returns {complete:false} on 308", async () => {
 		mockForwardChunk.mockResolvedValue({ complete: false });
 
-		const res = await request("/api/video/upload-chunk", {
-			method: "PUT",
-			headers: chunkHeaders("bytes 0-99/100"),
-			body: new Uint8Array(100),
-		});
+		const res = await request("/api/video/upload-chunk", chunkRequest("bytes 0-99/100"));
 
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as { data: { complete: boolean } };
@@ -223,7 +231,6 @@ describe("PUT /api/video/upload-chunk", () => {
 			"https://session.url/abc",
 			{ start: 0, end: 99, total: 100 },
 			expect.anything(),
-			expect.any(Object),
 		);
 	});
 
@@ -233,11 +240,7 @@ describe("PUT /api/video/upload-chunk", () => {
 			video: { id: "yt-1", thumbnailUrl: "https://t/h.jpg" },
 		});
 
-		const res = await request("/api/video/upload-chunk", {
-			method: "PUT",
-			headers: chunkHeaders("bytes 0-99/100"),
-			body: new Uint8Array(100),
-		});
+		const res = await request("/api/video/upload-chunk", chunkRequest("bytes 0-99/100"));
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({
@@ -273,11 +276,7 @@ describe("PUT /api/video/upload-chunk", () => {
 			new AppError("YouTube: błąd podczas przesyłania fragmentu wideo", 403),
 		);
 
-		const res = await request("/api/video/upload-chunk", {
-			method: "PUT",
-			headers: chunkHeaders("bytes 0-99/100"),
-			body: new Uint8Array(100),
-		});
+		const res = await request("/api/video/upload-chunk", chunkRequest("bytes 0-99/100"));
 
 		expect(res.status).toBe(403);
 		expect(await res.json()).toEqual({
@@ -288,13 +287,47 @@ describe("PUT /api/video/upload-chunk", () => {
 	it("returns 401 without a session", async () => {
 		mockSessionUser(null);
 
-		const res = await request("/api/video/upload-chunk", {
-			method: "PUT",
-			headers: chunkHeaders("bytes 0-99/100"),
-			body: new Uint8Array(10),
-		});
+		const res = await request("/api/video/upload-chunk", chunkRequest("bytes 0-99/100"));
 
 		expect(res.status).toBe(401);
+	});
+});
+
+// Upload = osobne requesty (sesja + jeden na chunk); access token odświeżany raz na cały
+// plik zamiast przy każdym requeście.
+describe("upload flow — access token cache", () => {
+	it("refreshes the token once for the session start and all three chunks", async () => {
+		connectedYoutube("enc-three-chunks");
+		mockCountToday.mockResolvedValue(0);
+		mockStartUpload.mockResolvedValue({ sessionUrl: "https://session.url/abc" });
+		mockForwardChunk.mockResolvedValue({ complete: false });
+
+		const session = await request(
+			"/api/video/upload-session",
+			jsonInit("POST", uploadSessionBody()),
+		);
+		expect(session.status).toBe(201);
+		for (const range of ["bytes 0-99/300", "bytes 100-199/300", "bytes 200-299/300"]) {
+			const res = await request("/api/video/upload-chunk", chunkRequest(range));
+			expect(res.status).toBe(200);
+		}
+
+		expect(mockRefresh).toHaveBeenCalledTimes(1);
+		expect(mockStartUpload).toHaveBeenCalledWith("ya29", expect.anything());
+		expect(mockForwardChunk).toHaveBeenNthCalledWith(
+			1,
+			"ya29",
+			"https://session.url/abc",
+			{ start: 0, end: 99, total: 300 },
+			expect.anything(),
+		);
+		expect(mockForwardChunk).toHaveBeenNthCalledWith(
+			3,
+			"ya29",
+			"https://session.url/abc",
+			{ start: 200, end: 299, total: 300 },
+			expect.anything(),
+		);
 	});
 });
 
@@ -372,7 +405,7 @@ describe("POST /api/video/yt-delete", () => {
 		expect(res.status).toBe(202);
 		expect(waitUntilCalls).toHaveLength(1);
 		await waitUntilCalls[0];
-		expect(mockDeleteYoutube).toHaveBeenCalledExactlyOnceWith("yt-1", "ya29", expect.any(Object));
+		expect(mockDeleteYoutube).toHaveBeenCalledExactlyOnceWith("yt-1", "ya29");
 	});
 
 	it("still returns 202 and only logs when the YouTube delete fails (#197)", async () => {

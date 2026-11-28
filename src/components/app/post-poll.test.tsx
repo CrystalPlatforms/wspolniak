@@ -10,6 +10,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { act, type ReactNode } from "react";
+import { postKeys } from "@/api/posts";
 import { PostPoll } from "./post-poll";
 
 const POLL = {
@@ -102,7 +103,7 @@ describe("PostPoll", () => {
 		const { useQuery } = await import("@tanstack/react-query");
 		function Parent() {
 			const { data } = useQuery({
-				queryKey: ["posts", "post-1"],
+				queryKey: postKeys.detail("post-1"),
 				queryFn: async () => ({ data: { id: "post-1", poll: POLL } }),
 			});
 			const post = data?.data as { id: string; poll: typeof POLL } | undefined;

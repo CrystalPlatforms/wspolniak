@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// YouTube video deletion (F4). Pure over an injected config + fetcher:
+// YouTube video deletion (F4). Pure over an injected fetcher:
 // tests mock only Google's API (system boundary), never our own modules.
 
-import { type YoutubeConfig, youtubeError } from "./oauth";
+import { youtubeError } from "./oauth";
 
 const VIDEOS_ENDPOINT = "https://www.googleapis.com/youtube/v3/videos";
 
@@ -14,7 +14,6 @@ const VIDEOS_ENDPOINT = "https://www.googleapis.com/youtube/v3/videos";
 export async function deleteVideo(
 	videoId: string,
 	accessToken: string,
-	_config: YoutubeConfig,
 	fetchFn: typeof fetch = fetch,
 ): Promise<void> {
 	const params = new URLSearchParams({ id: videoId });

@@ -3,6 +3,7 @@
 import { IconMessageCircle } from "@tabler/icons-react";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { addComment, commentKeys, fetchComments } from "@/api/comments";
 import { CommentItem } from "@/components/app/comment-item";
 import { type Mention, MentionInput } from "@/components/app/mention-input";
 import { optimisticCommentMutation } from "@/components/app/optimistic-comments";
@@ -11,21 +12,11 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Loader } from "@/components/ui/loader";
 
-export interface CommentWithAuthor {
-	id: string;
-	postId: string;
-	authorId: string;
-	body: string;
-	parentId: string | null;
-	createdAt: string;
-	updatedAt: string;
-	author: { id: string; name: string };
-	replies: CommentWithAuthor[];
-}
-
 interface CommentSectionProps {
 	postId: string;
 	currentUserId: string;
+	/** Imię zalogowanego — trafia do optymistycznego komentarza, zanim odpowie serwer. */
+	currentUserName: string;
 	currentUserRole: string;
 	/**
 	 * Choreografia #147: czy etap `comments` jest odsłonięty. `false` →
@@ -42,33 +33,14 @@ interface CommentSectionProps {
  */
 export const commentsQueryOptions = (postId: string) =>
 	queryOptions({
-		queryKey: ["comments", postId] as const,
+		queryKey: commentKeys.list(postId),
 		queryFn: () => fetchComments(postId),
 	});
-
-async function fetchComments(postId: string): Promise<CommentWithAuthor[]> {
-	const res = await fetch(`/api/app/posts/${postId}/comments`);
-	if (!res.ok) throw new Error("Nie udało się pobrać komentarzy");
-	const json = (await res.json()) as { data: CommentWithAuthor[] };
-	return json.data;
-}
-
-async function addComment(postId: string, body: string, mentions: Mention[]) {
-	const res = await fetch(`/api/app/posts/${postId}/comments`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ body, mentions }),
-	});
-	if (!res.ok) {
-		const json = (await res.json()) as { error: string };
-		throw new Error(json.error || "Nie udało się dodać komentarza");
-	}
-	return res.json();
-}
 
 export function CommentSection({
 	postId,
 	currentUserId,
+	currentUserName,
 	currentUserRole,
 	reveal = true,
 }: CommentSectionProps) {
@@ -80,12 +52,12 @@ export function CommentSection({
 
 	const optimistic = optimisticCommentMutation(queryClient, postId, {
 		id: currentUserId,
-		name: "",
+		name: currentUserName,
 	});
 
 	const mutation = useMutation({
 		mutationFn: ({ body, mentions: ms }: { body: string; mentions: Mention[] }) =>
-			addComment(postId, body, ms),
+			addComment(postId, { body, mentions: ms }),
 		onMutate: async ({ body }) => optimistic.onMutate(body),
 		onError: (error, _vars, context) => optimistic.onError(error, "", context),
 		onSuccess: async () => {

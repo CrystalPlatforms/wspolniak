@@ -4,6 +4,8 @@ import { IconDots, IconPencil, IconPinned, IconTrash } from "@tabler/icons-react
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
+import { apiErrorMessage } from "@/api/client";
+import { deletePost, postKeys, setPostPinned } from "@/api/posts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,13 +32,6 @@ interface PostActionsProps {
 	pinned?: boolean;
 }
 
-async function deletePost(postId: string) {
-	const res = await fetch(`/api/app/posts/${postId}`, { method: "DELETE" });
-	if (res.status === 403) throw new Error("Brak uprawnień do usunięcia tego posta");
-	if (!res.ok) throw new Error("Nie udało się usunąć posta");
-	return res.json();
-}
-
 export function PostActions({
 	postId,
 	description: _description,
@@ -52,27 +47,25 @@ export function PostActions({
 	const deleteMutation = useMutation({
 		mutationFn: () => deletePost(postId),
 		onSuccess: () => {
-			queryClient.invalidateQueries({ queryKey: ["posts"] });
-			queryClient.invalidateQueries({ queryKey: ["posts", postId] });
+			queryClient.invalidateQueries({ queryKey: postKeys.all });
 			setDeleteOpen(false);
 			onDeleted?.();
 		},
 	});
 
 	const pinMutation = useMutation({
-		mutationFn: async () => {
-			const method = pinned ? "DELETE" : "POST";
-			const res = await fetch(`/api/app/posts/${postId}/pin`, { method });
-			if (res.status === 403) throw new Error("Brak uprawnień do przypinania postów");
-			if (res.status === 422) throw new Error("Osiągnięto limit przypiętych postów (3)");
-			if (!res.ok) throw new Error("Nie udało się przypiąć posta");
-			return res.json();
-		},
+		mutationFn: () => setPostPinned(postId, !pinned),
 		onSuccess: () => {
-			queryClient.invalidateQueries({ queryKey: ["posts"] });
-			queryClient.invalidateQueries({ queryKey: ["posts", postId] });
+			queryClient.invalidateQueries({ queryKey: postKeys.all });
 		},
 	});
+
+	const deleteError = deleteMutation.isError
+		? apiErrorMessage(deleteMutation.error, {
+				forbidden: "Brak uprawnień do usunięcia tego posta",
+				fallback: "Nie udało się usunąć posta",
+			})
+		: null;
 
 	return (
 		<>
@@ -128,9 +121,9 @@ export function PostActions({
 							Czy na pewno chcesz usunąć ten post? Tej operacji nie można cofnąć.
 						</DialogDescription>
 					</DialogHeader>
-					{deleteMutation.isError && (
+					{deleteError && (
 						<Alert variant="destructive">
-							<AlertDescription>{deleteMutation.error.message}</AlertDescription>
+							<AlertDescription>{deleteError}</AlertDescription>
 						</Alert>
 					)}
 					<DialogFooter className="gap-2 sm:gap-0">

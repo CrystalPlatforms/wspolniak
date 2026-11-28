@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import type { DeliveryOutcome } from "@/db/push-delivery-events/queries";
+
 type PushPayloadInput =
 	| { type: "new_post"; authorName: string; postId: string }
 	| { type: "new_comment"; authorName: string; postId: string; snippet: string }
@@ -15,20 +17,17 @@ export interface SubscriptionInfo {
 	endpoint: string;
 	p256dh: string;
 	auth: string;
-	// Potrzebne do logowania delivery events (recordDelivery) w fan-out.
 	userId: string;
 }
 
-interface FanOutDeps {
+export interface FanOutDeps {
 	subscriptions: SubscriptionInfo[];
 	payload: PushPayload;
 	sendPush: (subscription: SubscriptionInfo, payload: PushPayload) => Promise<Response>;
 	deleteSubscription: (endpoint: string) => Promise<unknown>;
-	// backward compat — wołane tylko przy non-OK (failure HTTP).
-	onSendError?: (endpoint: string, status: number) => void;
 	// Wołane po KAŻDEJ próbie (success/gone/failure), z userId i statusem (null przy throw).
-	onSendOutcome?: (
-		outcome: "success" | "gone" | "failure",
+	onOutcome?: (
+		outcome: DeliveryOutcome,
 		endpoint: string,
 		userId: string,
 		statusCode: number | null,
@@ -68,8 +67,7 @@ export async function fanOutPush({
 	payload,
 	sendPush,
 	deleteSubscription,
-	onSendError,
-	onSendOutcome,
+	onOutcome,
 }: FanOutDeps): Promise<void> {
 	await Promise.allSettled(
 		subscriptions.map(async (sub) => {
@@ -77,16 +75,15 @@ export async function fanOutPush({
 				const response = await sendPush(sub, payload);
 				if (response.status === 410) {
 					await deleteSubscription(sub.endpoint);
-					await onSendOutcome?.("gone", sub.endpoint, sub.userId, response.status);
+					await onOutcome?.("gone", sub.endpoint, sub.userId, response.status);
 				} else if (response.ok) {
-					await onSendOutcome?.("success", sub.endpoint, sub.userId, response.status);
+					await onOutcome?.("success", sub.endpoint, sub.userId, response.status);
 				} else {
-					onSendError?.(sub.endpoint, response.status);
-					await onSendOutcome?.("failure", sub.endpoint, sub.userId, response.status);
+					await onOutcome?.("failure", sub.endpoint, sub.userId, response.status);
 				}
 			} catch {
 				// sendPush rzucił — logujemy failure bez statusu, fan-out kontynuuje.
-				await onSendOutcome?.("failure", sub.endpoint, sub.userId, null);
+				await onOutcome?.("failure", sub.endpoint, sub.userId, null);
 			}
 		}),
 	);

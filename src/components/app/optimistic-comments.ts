@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { QueryClient } from "@tanstack/react-query";
-import type { CommentWithAuthor } from "./comment-section";
+import { type CommentThread, commentKeys } from "@/api/comments";
+import { postKeys } from "@/api/posts";
 
 interface OptimisticContext {
-	previousComments: CommentWithAuthor[] | undefined;
+	previousComments: CommentThread[] | undefined;
 }
 
 export function optimisticCommentMutation(
@@ -11,14 +12,14 @@ export function optimisticCommentMutation(
 	postId: string,
 	currentUser: { id: string; name: string },
 ) {
-	const queryKey = ["comments", postId] as const;
+	const queryKey = commentKeys.list(postId);
 
 	return {
 		onMutate: async (body: string): Promise<OptimisticContext> => {
 			await queryClient.cancelQueries({ queryKey });
-			const previousComments = queryClient.getQueryData<CommentWithAuthor[]>(queryKey);
+			const previousComments = queryClient.getQueryData<CommentThread[]>(queryKey);
 
-			const optimisticComment: CommentWithAuthor = {
+			const optimisticComment: CommentThread = {
 				id: `optimistic-${Date.now()}`,
 				postId,
 				authorId: currentUser.id,
@@ -30,7 +31,7 @@ export function optimisticCommentMutation(
 				replies: [],
 			};
 
-			queryClient.setQueryData<CommentWithAuthor[]>(queryKey, (old = []) => [
+			queryClient.setQueryData<CommentThread[]>(queryKey, (old = []) => [
 				...old,
 				optimisticComment,
 			]);
@@ -43,8 +44,8 @@ export function optimisticCommentMutation(
 			}
 		},
 		onSuccess: async () => {
-			await queryClient.invalidateQueries({ queryKey: ["comments", postId] });
-			await queryClient.invalidateQueries({ queryKey: ["posts"] });
+			await queryClient.invalidateQueries({ queryKey });
+			await queryClient.invalidateQueries({ queryKey: postKeys.all });
 		},
 	};
 }

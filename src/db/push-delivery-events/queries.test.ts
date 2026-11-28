@@ -1,88 +1,112 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { countDeliveriesInWindow, recordDelivery } from "./queries";
+// @vitest-environment node
+import { seedRow, setupTestDb, testDb } from "@/test/db";
+import { countDeliveriesInWindow, type DeliveryOutcome, recordDelivery } from "./queries";
 import { pushDeliveryEvents } from "./table";
 
-vi.mock("@/db/setup", () => ({
-	getDb: vi.fn(),
-}));
+setupTestDb();
 
-import { getDb } from "@/db/setup";
+vi.mock("@/db/setup", async () => {
+	const { testDb } = await import("@/test/db");
+	return { getDb: () => testDb() };
+});
 
-const mockGetDb = vi.mocked(getDb);
+const FROM = new Date("2026-07-07T12:00:00Z");
+const TO = new Date("2026-07-14T12:00:00Z");
+
+function seedDelivery(
+	id: string,
+	outcome: DeliveryOutcome,
+	createdAt: Date,
+	statusCode: number | null = 201,
+) {
+	return seedRow(pushDeliveryEvents, {
+		id,
+		endpoint: `https://web.push/${id}`,
+		userId: `user-${id}`,
+		outcome,
+		statusCode,
+		triggerKind: "post",
+		createdAt,
+	});
+}
+
+async function allEvents() {
+	return testDb().select().from(pushDeliveryEvents).orderBy(pushDeliveryEvents.id);
+}
 
 describe("recordDelivery", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("inserts a delivery event with a generated id", async () => {
-		const values = vi.fn().mockResolvedValue(undefined);
-		const insert = vi.fn().mockReturnValue({ values });
-		mockGetDb.mockReturnValue({ insert } as never);
+	it("stores the delivery with every field and the current time", async () => {
+		const before = Date.now();
 
 		await recordDelivery({
 			endpoint: "https://web.push/ep",
-			userId: "u1",
+			userId: "u-1",
 			outcome: "success",
 			statusCode: 201,
 			triggerKind: "post",
 		});
 
-		expect(insert).toHaveBeenCalledWith(pushDeliveryEvents);
-		const call = values.mock.calls[0]?.[0];
-		expect(call).toMatchObject({
+		const [stored, ...rest] = await allEvents();
+		expect(rest).toEqual([]);
+		expect(stored).toMatchObject({
 			endpoint: "https://web.push/ep",
-			userId: "u1",
+			userId: "u-1",
 			outcome: "success",
 			statusCode: 201,
 			triggerKind: "post",
 		});
-		expect(typeof call?.id).toBe("string");
-		expect(call.id.length).toBeGreaterThan(0);
+		expect(stored?.id).toMatch(/^[0-9a-f-]{36}$/);
+		expect(stored?.createdAt.getTime() ?? 0).toBeGreaterThanOrEqual(before);
+	});
+
+	it("stores statusCode as null when the send threw", async () => {
+		await recordDelivery({
+			endpoint: "https://web.push/ep",
+			userId: "u-1",
+			outcome: "failure",
+			statusCode: null,
+			triggerKind: "mention",
+		});
+
+		expect((await allEvents())[0]).toMatchObject({
+			outcome: "failure",
+			statusCode: null,
+			triggerKind: "mention",
+		});
 	});
 });
 
 describe("countDeliveriesInWindow", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
+	it("counts attempts and successes only inside the window, boundaries included", async () => {
+		await seedDelivery("at-from", "success", FROM);
+		await seedDelivery("at-to", "gone", TO);
+		await seedDelivery("before", "success", new Date(FROM.getTime() - 1));
+		await seedDelivery("after", "failure", new Date(TO.getTime() + 1));
+
+		expect(await countDeliveriesInWindow({ from: FROM, to: TO })).toEqual({
+			attempts: 2,
+			successes: 1,
+		});
 	});
 
-	function setupSelect(rows: Array<{ outcome: string; count: number }>) {
-		const groupBy = vi.fn().mockResolvedValue(rows);
-		const where = vi.fn().mockReturnValue({ groupBy });
-		const from = vi.fn().mockReturnValue({ where });
-		const select = vi.fn().mockReturnValue({ from });
-		mockGetDb.mockReturnValue({ select } as never);
-		return { select, from, where, groupBy };
-	}
+	it("counts 'gone' and 'failure' as attempts but never as successes", async () => {
+		await seedDelivery("ok-1", "success", FROM);
+		await seedDelivery("ok-2", "success", FROM);
+		await seedDelivery("gone", "gone", FROM, 410);
+		await seedDelivery("failed", "failure", FROM, 500);
+		await seedDelivery("threw", "failure", FROM, null);
 
-	it("sums attempts and counts successes across outcomes", async () => {
-		setupSelect([
-			{ outcome: "success", count: 8 },
-			{ outcome: "failure", count: 2 },
-		]);
-
-		const result = await countDeliveriesInWindow({ from: new Date(0), to: new Date(1) });
-
-		expect(result).toEqual({ attempts: 10, successes: 8 });
+		expect(await countDeliveriesInWindow({ from: FROM, to: TO })).toEqual({
+			attempts: 5,
+			successes: 2,
+		});
 	});
 
-	it("ignores 'gone' outcomes when counting successes", async () => {
-		setupSelect([
-			{ outcome: "success", count: 5 },
-			{ outcome: "gone", count: 3 },
-		]);
-
-		const result = await countDeliveriesInWindow({ from: new Date(0), to: new Date(1) });
-
-		expect(result).toEqual({ attempts: 8, successes: 5 });
-	});
-
-	it("returns zeros (not NaN) when no events exist", async () => {
-		setupSelect([]);
-
-		const result = await countDeliveriesInWindow({ from: new Date(0), to: new Date(1) });
-
-		expect(result).toEqual({ attempts: 0, successes: 0 });
+	it("returns zeros when nothing was delivered", async () => {
+		expect(await countDeliveriesInWindow({ from: FROM, to: TO })).toEqual({
+			attempts: 0,
+			successes: 0,
+		});
 	});
 });

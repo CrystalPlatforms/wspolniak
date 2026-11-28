@@ -1,108 +1,105 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// @vitest-environment node
+import { eq } from "drizzle-orm";
+import { comments } from "@/db/comments/table";
+import { seedPost, seedRow, seedUser, setupTestDb, testDb } from "@/test/db";
 import { createMentions, deleteMentionsByPost } from "./queries";
 import { mentions } from "./table";
 
-vi.mock("@/db/setup", () => ({
-	getDb: vi.fn(),
-}));
+setupTestDb();
 
-import { getDb } from "@/db/setup";
+vi.mock("@/db/setup", async () => {
+	const { testDb } = await import("@/test/db");
+	return { getDb: () => testDb() };
+});
 
-const mockGetDb = vi.mocked(getDb);
-
-const now = new Date();
-
-function mentionRow(overrides: Partial<Record<string, unknown>> = {}) {
-	return {
-		id: "mention-1",
-		postId: "post-1",
-		commentId: "comment-1",
-		userId: "u-1",
-		createdAt: now,
-		...overrides,
-	};
+async function storedMentions(postId: string) {
+	return testDb()
+		.select()
+		.from(mentions)
+		.where(eq(mentions.postId, postId))
+		.orderBy(mentions.userId);
 }
 
 describe("createMentions", () => {
-	it("inserts one row per userId and returns them", async () => {
-		const mockReturning = vi
-			.fn()
-			.mockResolvedValue([
-				mentionRow({ id: "m-1", userId: "u-ania" }),
-				mentionRow({ id: "m-2", userId: "u-andrzej" }),
-			]);
-		const mockValues = vi.fn().mockReturnValue({ returning: mockReturning });
-		const mockInsert = vi.fn().mockReturnValue({ values: mockValues });
-		mockGetDb.mockReturnValue({ insert: mockInsert } as never);
+	it("stores one row per mentioned user and returns the stored rows", async () => {
+		const { post } = await seedPost();
+		const ania = await seedUser({ name: "Ania" });
+		const tomek = await seedUser({ name: "Tomek" });
 
-		const result = await createMentions({
-			postId: "post-1",
-			commentId: "comment-1",
-			userIds: ["u-ania", "u-andrzej"],
+		const created = await createMentions({
+			postId: post.id,
+			commentId: "c-1",
+			userIds: [ania.id, tomek.id],
 		});
 
-		expect(result).toHaveLength(2);
-		expect(mockInsert).toHaveBeenCalledWith(mentions);
-		const insertedRows = mockValues.mock.calls[0]?.[0] as Array<Record<string, unknown>>;
-		expect(insertedRows).toHaveLength(2);
-		expect(insertedRows[0]).toMatchObject({
-			postId: "post-1",
-			commentId: "comment-1",
-			userId: "u-ania",
-		});
-		expect(insertedRows[1]).toMatchObject({ userId: "u-andrzej" });
+		expect(created).toHaveLength(2);
+		expect(created.map((mention) => mention.userId).sort()).toEqual([ania.id, tomek.id].sort());
+		expect(created.every((mention) => mention.commentId === "c-1" && mention.id)).toBe(true);
+		expect(await storedMentions(post.id)).toEqual(expect.arrayContaining(created));
+		expect(await storedMentions(post.id)).toHaveLength(2);
 	});
 
-	it("deduplicates userIds before inserting", async () => {
-		const mockReturning = vi.fn().mockResolvedValue([mentionRow({ userId: "u-ania" })]);
-		const mockValues = vi.fn().mockReturnValue({ returning: mockReturning });
-		const mockInsert = vi.fn().mockReturnValue({ values: mockValues });
-		mockGetDb.mockReturnValue({ insert: mockInsert } as never);
+	it("stores a user mentioned twice only once", async () => {
+		const { post } = await seedPost();
+		const ania = await seedUser({ name: "Ania" });
 
-		await createMentions({
-			postId: "post-1",
-			commentId: "comment-1",
-			userIds: ["u-ania", "u-ania", "u-ania"],
+		const created = await createMentions({
+			postId: post.id,
+			commentId: "c-1",
+			userIds: [ania.id, ania.id, ania.id],
 		});
 
-		const insertedRows = mockValues.mock.calls[0]?.[0] as Array<Record<string, unknown>>;
-		expect(insertedRows).toHaveLength(1);
+		expect(created).toHaveLength(1);
+		expect(await storedMentions(post.id)).toHaveLength(1);
 	});
 
-	it("returns empty array and skips DB call when no userIds", async () => {
-		const mockInsert = vi.fn();
-		mockGetDb.mockReturnValue({ insert: mockInsert } as never);
+	it("stores nothing and returns an empty array for an empty user list", async () => {
+		const { post } = await seedPost();
 
-		const result = await createMentions({ postId: "post-1", commentId: "comment-1", userIds: [] });
-
-		expect(result).toEqual([]);
-		expect(mockInsert).not.toHaveBeenCalled();
+		expect(await createMentions({ postId: post.id, commentId: null, userIds: [] })).toEqual([]);
+		expect(await storedMentions(post.id)).toEqual([]);
 	});
 
-	it("accepts null commentId for post-level mentions", async () => {
-		const mockReturning = vi
-			.fn()
-			.mockResolvedValue([mentionRow({ id: "m-1", commentId: null, userId: "u-ania" })]);
-		const mockValues = vi.fn().mockReturnValue({ returning: mockReturning });
-		const mockInsert = vi.fn().mockReturnValue({ values: mockValues });
-		mockGetDb.mockReturnValue({ insert: mockInsert } as never);
+	it("keeps a post-level mention and a comment-level mention of the same user apart", async () => {
+		const { post } = await seedPost();
+		const user = await seedUser();
+		const comment = await seedRow(comments, {
+			id: "c-1",
+			postId: post.id,
+			authorId: user.id,
+			body: "Hej",
+		});
 
-		await createMentions({ postId: "post-1", commentId: null, userIds: ["u-ania"] });
+		const postLevel = await createMentions({
+			postId: post.id,
+			commentId: null,
+			userIds: [user.id],
+		});
+		const commentLevel = await createMentions({
+			postId: post.id,
+			commentId: comment.id,
+			userIds: [user.id],
+		});
 
-		const insertedRows = mockValues.mock.calls[0]?.[0] as Array<Record<string, unknown>>;
-		expect(insertedRows[0]).toMatchObject({ postId: "post-1", commentId: null, userId: "u-ania" });
+		expect(postLevel[0]).toMatchObject({ postId: post.id, commentId: null, userId: user.id });
+		expect(commentLevel[0]).toMatchObject({ postId: post.id, commentId: "c-1", userId: user.id });
+		expect(await storedMentions(post.id)).toHaveLength(2);
 	});
 });
 
 describe("deleteMentionsByPost", () => {
-	it("deletes all mentions belonging to a post", async () => {
-		const mockWhere = vi.fn().mockResolvedValue(undefined);
-		const mockDelete = vi.fn().mockReturnValue({ where: mockWhere });
-		mockGetDb.mockReturnValue({ delete: mockDelete } as never);
+	it("removes every mention of the post, on both levels, and leaves other posts alone", async () => {
+		const { post } = await seedPost();
+		const { post: other } = await seedPost();
+		const user = await seedUser();
+		await createMentions({ postId: post.id, commentId: null, userIds: [user.id] });
+		await createMentions({ postId: post.id, commentId: "c-1", userIds: [user.id] });
+		const kept = await createMentions({ postId: other.id, commentId: null, userIds: [user.id] });
 
-		await deleteMentionsByPost("post-1");
+		await deleteMentionsByPost(post.id);
 
-		expect(mockDelete).toHaveBeenCalledWith(mentions);
-		expect(mockWhere).toHaveBeenCalled();
+		expect(await storedMentions(post.id)).toEqual([]);
+		expect(await storedMentions(other.id)).toEqual(kept);
 	});
 });

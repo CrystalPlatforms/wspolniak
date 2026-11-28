@@ -47,6 +47,19 @@ describe("buildPushPayload", () => {
 			url: "/app/post/post-789",
 		});
 	});
+
+	it("maps only post/comment/mention payloads — every url points at a post (#245)", () => {
+		const known: Parameters<typeof buildPushPayload>[0][] = [
+			{ type: "new_post", authorName: "Ania", postId: "p1" },
+			{ type: "new_comment", authorName: "Ania", postId: "p1", snippet: "hej" },
+			{ type: "mention", actorName: "Ania", postId: "p1" },
+		];
+
+		for (const input of known) {
+			expect(buildPushPayload(input).url.startsWith("/app/post/")).toBe(true);
+		}
+		expect(buildPushPayload({ type: "chat_message" } as never)).toBeUndefined();
+	});
 });
 
 describe("fanOutPush", () => {
@@ -87,100 +100,88 @@ describe("fanOutPush", () => {
 		expect(deleteSubscription).not.toHaveBeenCalled();
 	});
 
-	it("deletes subscription on 410 Gone response", async () => {
+	it("deletes subscription on 410 Gone response and records 'gone'", async () => {
 		const sendPush = vi.fn().mockResolvedValue(new Response(null, { status: 410 }));
 		const deleteSubscription = vi.fn();
+		const onOutcome = vi.fn();
 
 		await fanOutPush({
 			subscriptions: [sub1],
 			payload,
 			sendPush,
 			deleteSubscription,
+			onOutcome,
 		});
 
 		expect(deleteSubscription).toHaveBeenCalledWith(sub1.endpoint);
+		expect(onOutcome).toHaveBeenCalledExactlyOnceWith("gone", sub1.endpoint, sub1.userId, 410);
 	});
 
-	it("calls onSendError on non-410 failure without deleting", async () => {
+	it("calls onOutcome with 'success' on OK response", async () => {
+		const sendPush = vi.fn().mockResolvedValue(new Response(null, { status: 201 }));
+		const onOutcome = vi.fn();
+
+		await fanOutPush({
+			subscriptions: [sub1],
+			payload,
+			sendPush,
+			deleteSubscription: vi.fn(),
+			onOutcome,
+		});
+
+		expect(onOutcome).toHaveBeenCalledExactlyOnceWith("success", sub1.endpoint, sub1.userId, 201);
+	});
+
+	it("records 'failure' with the status on a non-410 error without deleting", async () => {
 		const sendPush = vi.fn().mockResolvedValue(new Response(null, { status: 500 }));
 		const deleteSubscription = vi.fn();
-		const onSendError = vi.fn();
+		const onOutcome = vi.fn();
 
 		await fanOutPush({
 			subscriptions: [sub1],
 			payload,
 			sendPush,
 			deleteSubscription,
-			onSendError,
+			onOutcome,
 		});
 
 		expect(deleteSubscription).not.toHaveBeenCalled();
-		expect(onSendError).toHaveBeenCalledWith(sub1.endpoint, 500);
+		expect(onOutcome).toHaveBeenCalledExactlyOnceWith("failure", sub1.endpoint, sub1.userId, 500);
 	});
 
-	it("calls onSendOutcome with 'success' on OK response", async () => {
-		const sendPush = vi.fn().mockResolvedValue(new Response(null, { status: 201 }));
-		const onSendOutcome = vi.fn();
-
-		await fanOutPush({
-			subscriptions: [sub1],
-			payload,
-			sendPush,
-			deleteSubscription: vi.fn(),
-			onSendOutcome,
-		});
-
-		expect(onSendOutcome).toHaveBeenCalledWith("success", sub1.endpoint, sub1.userId, 201);
-	});
-
-	it("calls onSendOutcome with 'gone' on 410 and still deletes subscription", async () => {
-		const sendPush = vi.fn().mockResolvedValue(new Response(null, { status: 410 }));
-		const deleteSubscription = vi.fn();
-		const onSendOutcome = vi.fn();
-
-		await fanOutPush({
-			subscriptions: [sub1],
-			payload,
-			sendPush,
-			deleteSubscription,
-			onSendOutcome,
-		});
-
-		expect(deleteSubscription).toHaveBeenCalledWith(sub1.endpoint);
-		expect(onSendOutcome).toHaveBeenCalledWith("gone", sub1.endpoint, sub1.userId, 410);
-	});
-
-	it("calls onSendOutcome with 'failure' and null status when sendPush throws", async () => {
+	it("records 'failure' without a status when sendPush throws", async () => {
 		const sendPush = vi.fn().mockRejectedValue(new Error("network down"));
-		const onSendOutcome = vi.fn();
+		const onOutcome = vi.fn();
 
 		await fanOutPush({
 			subscriptions: [sub1],
 			payload,
 			sendPush,
 			deleteSubscription: vi.fn(),
-			onSendOutcome,
+			onOutcome,
 		});
 
-		expect(onSendOutcome).toHaveBeenCalledWith("failure", sub1.endpoint, sub1.userId, null);
+		expect(onOutcome).toHaveBeenCalledExactlyOnceWith("failure", sub1.endpoint, sub1.userId, null);
 	});
 
-	it("calls both onSendError and onSendOutcome on non-410 failure", async () => {
-		const sendPush = vi.fn().mockResolvedValue(new Response(null, { status: 500 }));
-		const onSendError = vi.fn();
-		const onSendOutcome = vi.fn();
+	it("keeps fanning out when one subscription fails", async () => {
+		const sendPush = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("network down"))
+			.mockResolvedValueOnce(new Response(null, { status: 201 }));
+		const onOutcome = vi.fn();
 
 		await fanOutPush({
-			subscriptions: [sub1],
+			subscriptions: [sub1, sub2],
 			payload,
 			sendPush,
 			deleteSubscription: vi.fn(),
-			onSendError,
-			onSendOutcome,
+			onOutcome,
 		});
 
-		expect(onSendError).toHaveBeenCalledWith(sub1.endpoint, 500);
-		expect(onSendOutcome).toHaveBeenCalledWith("failure", sub1.endpoint, sub1.userId, 500);
+		expect(sendPush).toHaveBeenCalledTimes(2);
+		expect(onOutcome).toHaveBeenNthCalledWith(1, "failure", sub1.endpoint, sub1.userId, null);
+		expect(onOutcome).toHaveBeenNthCalledWith(2, "success", sub2.endpoint, sub2.userId, 201);
 	});
 
 	it("handles empty subscriptions list", async () => {
@@ -195,25 +196,5 @@ describe("fanOutPush", () => {
 		});
 
 		expect(sendPush).not.toHaveBeenCalled();
-	});
-});
-
-// Czat usunięty (#245): mapowanie payloadów zna tylko typy postów/komentarzy/
-// wspomnień — wariant czatowy nie istnieje (switch nie ma case → undefined).
-describe("buildPushPayload — czat usunięty (#245)", () => {
-	it("maps only post/comment/mention payloads — every url points at a post", () => {
-		const known: Parameters<typeof buildPushPayload>[0][] = [
-			{ type: "new_post", authorName: "Ania", postId: "p1" },
-			{ type: "new_comment", authorName: "Ania", postId: "p1", snippet: "hej" },
-			{ type: "mention", actorName: "Ania", postId: "p1" },
-		];
-
-		for (const input of known) {
-			expect(buildPushPayload(input).url.startsWith("/app/post/")).toBe(true);
-		}
-	});
-
-	it("has no chat_message case — an unknown type yields no payload", () => {
-		expect(buildPushPayload({ type: "chat_message" } as never)).toBeUndefined();
 	});
 });

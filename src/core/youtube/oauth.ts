@@ -98,7 +98,6 @@ export async function refreshAccessToken(
 
 export async function fetchOwnChannel(
 	accessToken: string,
-	_config: YoutubeConfig,
 	fetchFn: typeof fetch = fetch,
 ): Promise<{ id: string; title: string }> {
 	const params = new URLSearchParams({ part: "snippet", mine: "true" });

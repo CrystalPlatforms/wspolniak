@@ -9,6 +9,7 @@ import {
 } from "@tabler/icons-react";
 import type { ComponentType } from "react";
 import { toast } from "sonner";
+import { fetchPostFile } from "@/api/post-files";
 import { AttachmentCard } from "@/components/app/attachment-card";
 import type { PostFileEntry } from "@/db/post-files/schema";
 import { isAndroidWrapper, saveBlobViaBridge } from "@/lib/download-image";
@@ -22,11 +23,6 @@ export function formatPostFileSize(bytes: number): string {
 	return `${(bytes / (1024 * 1024)).toLocaleString("pl-PL", { maximumFractionDigits: 1 })} MB`;
 }
 
-/** URL pobierania załącznika — prywatny bucket, więc tylko autoryzowana trasa API. */
-function postFileUrl(postId: string, fileId: string): string {
-	return `/api/app/posts/${postId}/files/${fileId}`;
-}
-
 /** Ikona wg typu MIME (spójny zestaw: PDF/dokument/zip/reszta). */
 function iconForMime(mimeType: string): ComponentType<{ className?: string }> {
 	if (mimeType === "application/pdf") return IconFileDescription;
@@ -36,18 +32,13 @@ function iconForMime(mimeType: string): ComponentType<{ className?: string }> {
 }
 
 /**
- * Pobieranie załącznika (#243): fetch z ciasteczkiem sesji do autoryzowanego
- * endpointu, potem zapis blobem. W powłoce Androida bajty przekazuje mostek
- * (MediaStore Downloads) — ta sama droga co pobieranie zdjęć (#225).
+ * Pobieranie załącznika (#243): bajty z autoryzowanego endpointu (sesją), potem
+ * zapis blobem. W powłoce Androida bajty przekazuje mostek (MediaStore Downloads)
+ * — ta sama droga co pobieranie zdjęć (#225).
  */
 async function downloadPostFile(postId: string, file: PostFileEntry): Promise<void> {
 	try {
-		const response = await fetch(postFileUrl(postId, file.id));
-		if (!response.ok) {
-			toast.error("Nie udało się pobrać pliku");
-			return;
-		}
-		const blob = await response.blob();
+		const blob = await fetchPostFile(postId, file.id);
 		if (isAndroidWrapper()) {
 			await saveBlobViaBridge(blob, file.name);
 			return;

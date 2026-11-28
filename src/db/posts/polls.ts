@@ -40,7 +40,12 @@ export async function voteOnPostPoll(
 		throw new AppError("Ten post nie ma ankiety", 400);
 	}
 	const parsed = postPollSchema.safeParse(row.poll);
-	if (!parsed.success || optionIndex >= parsed.data.options.length) {
+	const inRange =
+		parsed.success &&
+		Number.isInteger(optionIndex) &&
+		optionIndex >= 0 &&
+		optionIndex < parsed.data.options.length;
+	if (!inRange) {
 		throw new AppError("Nieprawidłowa opcja głosowania", 400);
 	}
 

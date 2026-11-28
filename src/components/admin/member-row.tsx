@@ -2,19 +2,13 @@
 
 import { IconCheck, IconCopy, IconInfoCircle, IconLink, IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
+import type { Member } from "@/api/admin";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Loader } from "@/components/ui/loader";
-
-/** Członek rodziny z `GET /api/admin/members` (wiersz panelu admina). */
-interface Member {
-	id: string;
-	name: string;
-	role: string;
-	createdAt: string;
-}
+import { useCopied } from "@/lib/use-copied";
 
 interface MemberRowProps {
 	member: Member;
@@ -94,16 +88,16 @@ function MemberInfoDialog({
 	const [error, setError] = useState<string | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [magicLink, setMagicLink] = useState<string | null>(null);
-	const [copied, setCopied] = useState(false);
+	const { copied, copy, reset } = useCopied();
 
-	// Przy każdym otwarciu dialogu: świeże imię do edycji, czysty błąd/kopiapka.
+	// Przy każdym otwarciu dialogu: świeże imię do edycji, czysty błąd i potwierdzenie kopiowania.
 	useEffect(() => {
 		if (open) {
 			setDraft(member.name);
 			setError(null);
-			setCopied(false);
+			reset();
 		}
-	}, [open, member.name]);
+	}, [open, member.name, reset]);
 
 	async function handleSave() {
 		const trimmed = draft.trim();
@@ -130,13 +124,6 @@ function MemberInfoDialog({
 		} catch (e) {
 			setError(e instanceof Error ? e.message : "Nie udało się wygenerować linku");
 		}
-	}
-
-	async function handleCopy() {
-		if (!magicLink) return;
-		await navigator.clipboard.writeText(magicLink);
-		setCopied(true);
-		setTimeout(() => setCopied(false), 2000);
 	}
 
 	return (
@@ -189,7 +176,12 @@ function MemberInfoDialog({
 								<code className="flex-1 overflow-x-auto rounded bg-muted px-2 py-1 text-xs text-foreground">
 									{magicLink}
 								</code>
-								<Button size="sm" variant="outline" onClick={handleCopy} title="Kopiuj link">
+								<Button
+									size="sm"
+									variant="outline"
+									onClick={() => copy(magicLink)}
+									title="Kopiuj link"
+								>
 									{copied ? (
 										<IconCheck className="h-4 w-4" aria-hidden="true" />
 									) : (

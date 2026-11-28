@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Granice systemu mockujemy: DB (identity, calendar, posts). Czystych helperów
-// timezone NIE mockujemy — to prawdziwa logika dat, testowana osobno.
+// Granice systemu mockujemy: DB (identity, calendar, posts) i wysyłkę push. Czystych
+// helperów timezone NIE mockujemy — to prawdziwa logika dat, testowana osobno.
 vi.mock("@/db/identity", () => ({
 	getActiveAdmin: vi.fn(),
 }));
@@ -11,15 +11,11 @@ vi.mock("@/db/calendar", () => ({
 vi.mock("@/db/posts", () => ({
 	createPost: vi.fn(),
 }));
-vi.mock("@/core/push-deps", () => ({
-	buildPushDeps: vi.fn(),
-}));
 vi.mock("@/core/notify", () => ({
 	notifyNewPost: vi.fn(),
 }));
 
 import { notifyNewPost } from "@/core/notify";
-import { buildPushDeps } from "@/core/push-deps";
 import type { CalendarEvent, CalendarReminderLog } from "@/db/calendar";
 import { claimReminder, findEventsByDayMonth } from "@/db/calendar";
 import type { User } from "@/db/identity";
@@ -31,6 +27,7 @@ const mockGetActiveAdmin = vi.mocked(getActiveAdmin);
 const mockFindEvents = vi.mocked(findEventsByDayMonth);
 const mockClaimReminder = vi.mocked(claimReminder);
 const mockCreatePost = vi.mocked(createPost);
+const mockNotifyNewPost = vi.mocked(notifyNewPost);
 
 const now = new Date("2026-07-14T04:00:00Z"); // 06:00 PL → dzień 14.07
 
@@ -85,19 +82,9 @@ function fakeCtx(): ExecutionContext {
 	return { waitUntil: vi.fn() } as unknown as ExecutionContext;
 }
 
-/** Stub Env — buildPushDeps jest zmokowany, więc zawartość nie ma znaczenia. */
+/** Stub Env — notifyNewPost jest zmokowany, więc zawartość nie ma znaczenia. */
 function fakeEnv(): Env {
 	return {} as Env;
-}
-
-/** Stub niepustych PushDeps (buildPushDeps → null oznacza brak VAPID). */
-function fakeDeps(): NonNullable<ReturnType<typeof buildPushDeps>> {
-	return {
-		getActiveSubscriptions: vi.fn(),
-		getSubscriptionsByUserId: vi.fn(),
-		sendPush: vi.fn(),
-		deleteSubscription: vi.fn(),
-	} as unknown as NonNullable<ReturnType<typeof buildPushDeps>>;
 }
 
 describe("composeOnDayText", () => {
@@ -277,26 +264,26 @@ describe("runCalendarJob", () => {
 });
 
 describe("runCalendarJob — push notifications (F5)", () => {
-	const buildPush = vi.mocked(buildPushDeps);
-	const notify = vi.mocked(notifyNewPost);
-
 	/** createPost zwraca { post, images }; w teście wystarczy sam id posta. */
 	function post(id = "post-1") {
 		return { post: { id }, images: [] } as unknown as Awaited<ReturnType<typeof createPost>>;
 	}
 
+	/** Wspólny scenariusz: dziś jest wydarzenie, reminder nie był zgłoszony → post powstaje. */
+	function todaysPost(postId = "post-1") {
+		mockGetActiveAdmin.mockResolvedValue(admin());
+		eventsByDayMonth({ "14-7": [event()], "21-7": [] });
+		mockClaimReminder.mockResolvedValue(claimed());
+		mockCreatePost.mockResolvedValue(post(postId));
+		mockNotifyNewPost.mockResolvedValue(undefined);
+	}
+
 	beforeEach(() => vi.clearAllMocks());
 
 	it("fires a push for a created D-0 calendar post (Dzisiaj)", async () => {
-		const deps = fakeDeps();
+		todaysPost();
 		const env = fakeEnv();
 		const ctx = fakeCtx();
-		mockGetActiveAdmin.mockResolvedValue(admin());
-		eventsByDayMonth({ "14-7": [event()] });
-		mockClaimReminder.mockResolvedValue(claimed());
-		mockCreatePost.mockResolvedValue(post());
-		buildPush.mockReturnValue(deps);
-		notify.mockResolvedValue(undefined);
 		const { runCalendarJob } = await import("./job");
 
 		await runCalendarJob(now, env, ctx);
@@ -305,68 +292,41 @@ describe("runCalendarJob — push notifications (F5)", () => {
 			authorId: "admin-1",
 			description: "Dzisiaj: Urodziny",
 		});
-		expect(buildPush).toHaveBeenCalledWith(env, "post-1", "post");
-		// authorId admina płynie jako exclude → admin nie dostaje pusha o własnym poście.
-		expect(notify).toHaveBeenCalledWith(deps, "admin-1", "Tomek", "post-1");
+		// Admin płynie jako autor — notifyNewPost wyklucza go od pusha o własnym poście.
+		expect(mockNotifyNewPost).toHaveBeenCalledExactlyOnceWith(env, {
+			postId: "post-1",
+			authorId: "admin-1",
+			authorName: "Tomek",
+		});
 		expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
 	});
 
-	it("skips push but still creates the post when VAPID is not configured (buildPushDeps → null)", async () => {
-		const env = fakeEnv();
-		const ctx = fakeCtx();
-		mockGetActiveAdmin.mockResolvedValue(admin());
-		eventsByDayMonth({ "14-7": [event()] });
-		mockClaimReminder.mockResolvedValue(claimed());
-		mockCreatePost.mockResolvedValue(post());
-		buildPush.mockReturnValue(null); // VAPID nieskonfigurowany
-		const { runCalendarJob } = await import("./job");
-
-		await runCalendarJob(now, env, ctx);
-
-		expect(mockCreatePost).toHaveBeenCalledTimes(1); // post utworzony normalnie
-		expect(notify).not.toHaveBeenCalled();
-		expect(ctx.waitUntil).not.toHaveBeenCalled();
-	});
-
 	it("does not block the cron run: push is deferred via waitUntil, not awaited", async () => {
-		const env = fakeEnv();
+		todaysPost();
+		mockNotifyNewPost.mockReturnValue(new Promise<void>(() => {})); // nigdy się nie resolwuje
 		const ctx = fakeCtx();
-		mockGetActiveAdmin.mockResolvedValue(admin());
-		eventsByDayMonth({ "14-7": [event()] });
-		mockClaimReminder.mockResolvedValue(claimed());
-		mockCreatePost.mockResolvedValue(post());
-		buildPush.mockReturnValue(fakeDeps());
-		notify.mockReturnValue(new Promise<void>(() => {})); // nigdy się nie resolwuje
 		const { runCalendarJob } = await import("./job");
 
 		// Gdyby implementacja awaitowała push, runCalendarJob zawiśnie → timeout testu.
-		await expect(runCalendarJob(now, env, ctx)).resolves.toBeUndefined();
+		await expect(runCalendarJob(now, fakeEnv(), ctx)).resolves.toBeUndefined();
 
 		expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not fire push when the reminder was already claimed (no post created)", async () => {
-		const env = fakeEnv();
-		const ctx = fakeCtx();
-		mockGetActiveAdmin.mockResolvedValue(admin());
-		eventsByDayMonth({ "14-7": [event()] });
+		todaysPost();
 		mockClaimReminder.mockResolvedValue(null); // już zgłoszone wcześniej dziś
-		mockCreatePost.mockResolvedValue(post());
-		buildPush.mockReturnValue(fakeDeps());
+		const ctx = fakeCtx();
 		const { runCalendarJob } = await import("./job");
 
-		await runCalendarJob(now, env, ctx);
+		await runCalendarJob(now, fakeEnv(), ctx);
 
 		expect(mockCreatePost).not.toHaveBeenCalled();
-		expect(buildPush).not.toHaveBeenCalled();
-		expect(notify).not.toHaveBeenCalled();
+		expect(mockNotifyNewPost).not.toHaveBeenCalled();
 		expect(ctx.waitUntil).not.toHaveBeenCalled();
 	});
 
 	it("fires a push for a created D-7 calendar post (Za tydzień)", async () => {
-		const deps = fakeDeps();
-		const env = fakeEnv();
-		const ctx = fakeCtx();
 		mockGetActiveAdmin.mockResolvedValue(admin());
 		eventsByDayMonth({
 			"14-7": [],
@@ -376,8 +336,9 @@ describe("runCalendarJob — push notifications (F5)", () => {
 			claimed({ id: "rem-week", eventId: "evt-week", type: "week_before" }),
 		);
 		mockCreatePost.mockResolvedValue(post("post-week"));
-		buildPush.mockReturnValue(deps);
-		notify.mockResolvedValue(undefined);
+		mockNotifyNewPost.mockResolvedValue(undefined);
+		const env = fakeEnv();
+		const ctx = fakeCtx();
 		const { runCalendarJob } = await import("./job");
 
 		await runCalendarJob(now, env, ctx);
@@ -386,23 +347,21 @@ describe("runCalendarJob — push notifications (F5)", () => {
 			authorId: "admin-1",
 			description: "Za tydzień: Wycieczka",
 		});
-		expect(buildPush).toHaveBeenCalledWith(env, "post-week", "post");
-		expect(notify).toHaveBeenCalledWith(deps, "admin-1", "Tomek", "post-week");
+		expect(mockNotifyNewPost).toHaveBeenCalledExactlyOnceWith(env, {
+			postId: "post-week",
+			authorId: "admin-1",
+			authorName: "Tomek",
+		});
 		expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
 	});
 
 	it("skips push (but creates the post) when env/ctx are not provided", async () => {
-		mockGetActiveAdmin.mockResolvedValue(admin());
-		eventsByDayMonth({ "14-7": [event()] });
-		mockClaimReminder.mockResolvedValue(claimed());
-		mockCreatePost.mockResolvedValue(post());
-		buildPush.mockReturnValue(fakeDeps());
+		todaysPost();
 		const { runCalendarJob } = await import("./job");
 
 		await runCalendarJob(now); // bez env/ctx — np. wywołania wstecznie kompatybilne
 
 		expect(mockCreatePost).toHaveBeenCalledTimes(1);
-		expect(buildPush).not.toHaveBeenCalled();
-		expect(notify).not.toHaveBeenCalled();
+		expect(mockNotifyNewPost).not.toHaveBeenCalled();
 	});
 });

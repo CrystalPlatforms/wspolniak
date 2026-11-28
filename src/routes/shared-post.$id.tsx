@@ -1,38 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import { fetchSharedPost, sharedPostKeys } from "@/api/public-posts";
 import { MarkdownText } from "@/components/app/markdown-text";
 import { Skeleton } from "@/components/ui/skeleton";
-
-interface PostImage {
-	id: string;
-	postId: string;
-	cfImageId: string;
-	displayOrder: number;
-	createdAt: string;
-}
-
-interface PostData {
-	id: string;
-	authorId: string;
-	description: string | null;
-	createdAt: string;
-	updatedAt: string;
-	author: { id: string; name: string };
-	images: PostImage[];
-}
-
-interface PostResponse {
-	data: PostData;
-	meta: { imageAccountHash: string };
-}
-
-async function fetchSharedPost(id: string): Promise<PostResponse | null> {
-	const res = await fetch(`/api/public/posts/${id}`);
-	if (res.status === 404) return null;
-	if (!res.ok) throw new Error("Nie udało się pobrać posta");
-	return res.json() as Promise<PostResponse>;
-}
 
 export const Route = createFileRoute("/shared-post/$id")({
 	component: SharedPostPage,
@@ -41,7 +12,7 @@ export const Route = createFileRoute("/shared-post/$id")({
 function SharedPostPage() {
 	const { id } = Route.useParams();
 	const { data: response, isLoading } = useQuery({
-		queryKey: ["shared-posts", id],
+		queryKey: sharedPostKeys.detail(id),
 		queryFn: () => fetchSharedPost(id),
 	});
 

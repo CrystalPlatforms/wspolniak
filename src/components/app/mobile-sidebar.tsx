@@ -19,10 +19,10 @@ import {
 } from "@tabler/icons-react";
 import { Link, useLocation } from "@tanstack/react-router";
 import { useState } from "react";
+import { useAlbumsNewDot } from "@/components/app/albums-seen";
 import { useTheme } from "@/components/theme/theme-provider";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { useAlbumsNewDot } from "@/core/albums-seen";
 import { cn } from "@/lib/utils";
 
 interface NavItem {

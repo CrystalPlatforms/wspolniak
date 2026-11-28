@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { and, desc, eq, ilike, isNull, or } from "drizzle-orm";
 import { users } from "@/db/identity/table";
+import { posts } from "@/db/posts/table";
 import { rankSearchResults, tokenizeSearchQuery } from "@/db/search";
 import { getDb } from "@/db/setup";
 import { comments } from "./table";
@@ -23,7 +24,8 @@ interface SearchRow {
 }
 
 /**
- * Kandydaci: nieusunięte komentarze, ILIKE po treści LUB nazwie autora.
+ * Kandydaci: nieusunięte komentarze w nieusuniętych postach (wynik linkuje do posta —
+ * usunięty dawałby 404), ILIKE po treści LUB nazwie autora.
  * Bez LIMIT — ILIKE już odfiltrował, szukamy po całym archiwum.
  */
 async function fetchSearchCandidates(tokens: string[]): Promise<SearchRow[]> {
@@ -37,9 +39,11 @@ async function fetchSearchCandidates(tokens: string[]): Promise<SearchRow[]> {
 		})
 		.from(comments)
 		.innerJoin(users, eq(comments.authorId, users.id))
+		.innerJoin(posts, eq(comments.postId, posts.id))
 		.where(
 			and(
 				isNull(comments.deletedAt),
+				isNull(posts.deletedAt),
 				tokens.length === 0
 					? undefined
 					: or(

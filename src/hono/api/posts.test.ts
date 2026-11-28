@@ -33,6 +33,12 @@ vi.mock("@/db/albums", () => ({
 
 vi.mock("@/db/pinned-posts", () => ({
 	listPinnedPostIds: vi.fn(),
+	unpinPost: vi.fn(),
+}));
+
+vi.mock("@/core/notify", () => ({
+	notifyNewPost: vi.fn(),
+	notifyMentions: vi.fn(),
 }));
 
 vi.mock("@/core/feed", () => ({
@@ -61,17 +67,19 @@ vi.mock("@/db/post-files/queries", () => ({
 	detachRemovedPostFiles: vi.fn(),
 }));
 
-vi.mock("@/hono/api/video", () => ({
-	fireAndForgetYoutubeDelete: vi.fn(),
+vi.mock("@/core/youtube", () => ({
+	deleteYoutubeVideoInBackground: vi.fn(),
 }));
 
 import { AppError } from "@/core/errors";
 import { enrichPosts } from "@/core/feed";
+import { notifyMentions, notifyNewPost } from "@/core/notify";
 import { purgePostFiles, syncPostFiles, verifyPostFileKeys } from "@/core/post-files";
+import { deleteYoutubeVideoInBackground } from "@/core/youtube";
 import { deleteAlbumItemsByRefs } from "@/db/albums";
 import { deleteBookmarksByPost } from "@/db/bookmarks";
 import { createMentions, deleteMentionsByPost } from "@/db/mentions/queries";
-import { listPinnedPostIds } from "@/db/pinned-posts";
+import { listPinnedPostIds, unpinPost } from "@/db/pinned-posts";
 import { attachPostFiles, getPostFile } from "@/db/post-files/queries";
 import { voteOnPostPoll } from "@/db/posts/polls";
 import {
@@ -84,11 +92,14 @@ import {
 	softDeletePost,
 	updatePost,
 } from "@/db/posts/queries";
-import { fireAndForgetYoutubeDelete } from "@/hono/api/video";
 import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
 import postsEndpoint from "./posts";
 
 const mockListPinnedIds = vi.mocked(listPinnedPostIds);
+const mockUnpinPost = vi.mocked(unpinPost);
+const mockNotifyNewPost = vi.mocked(notifyNewPost);
+const mockNotifyMentions = vi.mocked(notifyMentions);
+const mockDeleteYoutubeVideo = vi.mocked(deleteYoutubeVideoInBackground);
 const mockCreatePost = vi.mocked(createPost);
 const mockCountToday = vi.mocked(countUserPostsToday);
 const mockEnrichPosts = vi.mocked(enrichPosts);
@@ -109,15 +120,25 @@ const mockDeleteMentionsByPost = vi.mocked(deleteMentionsByPost);
 const mockDeleteBookmarksByPost = vi.mocked(deleteBookmarksByPost);
 const mockDeleteAlbumItemsByRefs = vi.mocked(deleteAlbumItemsByRefs);
 
+const env: { SESSION_SECRET: string; POST_FILES?: unknown } = { SESSION_SECRET: "secret" };
+
+// Push leci w tle przez c.executionCtx — Hono rzuca bez kontekstu wykonania.
+const waitUntil = vi.fn();
+const executionCtx = {
+	waitUntil,
+	passThroughOnException: () => {},
+} as unknown as ExecutionContext;
+
 function createApi() {
 	const api = new Hono<{
 		Bindings: { SESSION_SECRET: string };
 	}>().basePath("/api/app");
 	api.route("/posts", postsEndpoint);
-	return api;
+	return {
+		request: (path: string, init?: RequestInit, requestEnv = env, ctx = executionCtx) =>
+			api.request(path, init, requestEnv, ctx),
+	};
 }
-
-const env: { SESSION_SECRET: string; POST_FILES?: unknown } = { SESSION_SECRET: "secret" };
 
 /** Stub R2 (head/get) — granica storage w testach attachu i pobierania (#243). */
 function r2Stub() {
@@ -184,6 +205,13 @@ describe("POST /api/app/posts", () => {
 			poll: null,
 			location: null,
 		});
+		expect(mockNotifyNewPost).toHaveBeenCalledExactlyOnceWith(env, {
+			postId: "post-1",
+			authorId: "u1",
+			authorName: "Tomek",
+		});
+		expect(waitUntil).toHaveBeenCalledTimes(1);
+		expect(mockNotifyMentions).not.toHaveBeenCalled();
 	});
 
 	it("creates a post with an embedded videos array (Video v2 #194)", async () => {
@@ -389,6 +417,14 @@ describe("POST /api/app/posts", () => {
 			commentId: null,
 			userIds: ["u-ania"],
 		});
+		expect(mockNotifyMentions).toHaveBeenCalledExactlyOnceWith(env, {
+			postId: "post-1",
+			actorId: "u1",
+			actorName: "Tomek",
+			userIds: ["u-ania"],
+		});
+		// Push o nowym poście + push wspomnień — oba w tle.
+		expect(waitUntil).toHaveBeenCalledTimes(2);
 	});
 });
 
@@ -602,23 +638,26 @@ describe("PATCH /api/app/posts/:id", () => {
 		expect(res.status).toBe(400);
 	});
 
-	it("replaces mentions on edit (delete old then create new from current text)", async () => {
+	async function patch(body: unknown) {
 		mockGetPost.mockResolvedValue(samplePost);
-		mockUpdatePost.mockResolvedValue({ ...samplePost, description: "Nowy @Ania" });
-
+		mockUpdatePost.mockResolvedValue({ ...samplePost, description: "Nowy opis" });
 		const api = createApi();
-		const res = await api.request(
+		return api.request(
 			"/api/app/posts/post-1",
 			authedRequest("/api/app/posts/post-1", {
 				method: "PATCH",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					description: "Nowy @Ania",
-					mentions: [{ userId: "u-ania", name: "Ania" }],
-				}),
+				body: JSON.stringify(body),
 			}),
 			env,
 		);
+	}
+
+	it("replaces mentions on edit (delete old then create new from current text)", async () => {
+		const res = await patch({
+			description: "Nowy @Ania",
+			mentions: [{ userId: "u-ania", name: "Ania" }],
+		});
 
 		expect(res.status).toBe(200);
 		expect(mockDeleteMentionsByPost).toHaveBeenCalledWith("post-1");
@@ -627,6 +666,29 @@ describe("PATCH /api/app/posts/:id", () => {
 			commentId: null,
 			userIds: ["u-ania"],
 		});
+		expect(mockNotifyMentions).toHaveBeenCalledExactlyOnceWith(env, {
+			postId: "post-1",
+			actorId: "u1",
+			actorName: "Tomek",
+			userIds: ["u-ania"],
+		});
+	});
+
+	it("clears every mention when the edit sends an empty list", async () => {
+		const res = await patch({ description: "Już bez wspomnień", mentions: [] });
+
+		expect(res.status).toBe(200);
+		expect(mockDeleteMentionsByPost).toHaveBeenCalledWith("post-1");
+		expect(mockCreateMentions).not.toHaveBeenCalled();
+		expect(mockNotifyMentions).not.toHaveBeenCalled();
+	});
+
+	it("leaves mentions untouched when the request carries no mentions field", async () => {
+		const res = await patch({ description: "Sam opis" });
+
+		expect(res.status).toBe(200);
+		expect(mockDeleteMentionsByPost).not.toHaveBeenCalled();
+		expect(mockCreateMentions).not.toHaveBeenCalled();
 	});
 });
 
@@ -758,6 +820,23 @@ describe("DELETE /api/app/posts/:id", () => {
 		expect(res.status).toBe(200);
 		// Kaskada — zakładki wszystkich userów dla tego posta zostają usunięte.
 		expect(mockDeleteBookmarksByPost).toHaveBeenCalledWith("post-1");
+	});
+
+	it("cascades: unpins the post and removes its mentions on delete", async () => {
+		mockGetPost.mockResolvedValue(samplePost);
+		mockSoftDelete.mockResolvedValue({ ...samplePost, deletedAt: now });
+
+		const api = createApi();
+		const res = await api.request(
+			"/api/app/posts/post-1",
+			authedRequest("/api/app/posts/post-1", { method: "DELETE" }),
+			env,
+		);
+
+		expect(res.status).toBe(200);
+		// Usunięty post nie może dalej zajmować miejsca w limicie przypięć (3).
+		expect(mockUnpinPost).toHaveBeenCalledWith("post-1");
+		expect(mockDeleteMentionsByPost).toHaveBeenCalledWith("post-1");
 	});
 
 	it("allows admin to delete any post", async () => {
@@ -984,9 +1063,9 @@ describe("DELETE /api/app/posts/:id — kaskada YouTube (F3 #197)", () => {
 		);
 
 		expect(res.status).toBe(200);
-		expect(fireAndForgetYoutubeDelete).toHaveBeenCalledTimes(2);
-		expect(fireAndForgetYoutubeDelete).toHaveBeenCalledWith(executionCtx, env, "yt-1");
-		expect(fireAndForgetYoutubeDelete).toHaveBeenCalledWith(executionCtx, env, "yt-2");
+		expect(mockDeleteYoutubeVideo).toHaveBeenCalledTimes(2);
+		expect(mockDeleteYoutubeVideo).toHaveBeenCalledWith(executionCtx, env, "yt-1");
+		expect(mockDeleteYoutubeVideo).toHaveBeenCalledWith(executionCtx, env, "yt-2");
 	});
 
 	it("post without videos fires no YouTube deletes", async () => {
@@ -1002,7 +1081,7 @@ describe("DELETE /api/app/posts/:id — kaskada YouTube (F3 #197)", () => {
 		);
 
 		expect(res.status).toBe(200);
-		expect(fireAndForgetYoutubeDelete).not.toHaveBeenCalled();
+		expect(mockDeleteYoutubeVideo).not.toHaveBeenCalled();
 	});
 });
 

@@ -3,11 +3,11 @@ import { canDeletePost, canEditPost } from "@/core/authorization";
 import { enrichPosts } from "@/core/feed";
 import { notifyMentions, notifyNewPost } from "@/core/notify";
 import { purgePostFiles, syncPostFiles, verifyPostFileKeys } from "@/core/post-files";
-import { buildPushDeps } from "@/core/push-deps";
+import { deleteYoutubeVideoInBackground } from "@/core/youtube";
 import { deleteAlbumItemsByRefs } from "@/db/albums";
 import { deleteBookmarksByPost } from "@/db/bookmarks";
 import { createMentions, deleteMentionsByPost } from "@/db/mentions/queries";
-import { listPinnedPostIds } from "@/db/pinned-posts";
+import { listPinnedPostIds, unpinPost } from "@/db/pinned-posts";
 import { attachPostFiles, getPostFile } from "@/db/post-files/queries";
 import { voteOnPostPoll } from "@/db/posts/polls";
 import {
@@ -21,11 +21,16 @@ import {
 	updatePost,
 } from "@/db/posts/queries";
 import { createPostSchema, updatePostSchema, votePostPollSchema } from "@/db/posts/schema";
-import { fireAndForgetYoutubeDelete } from "@/hono/api/video";
 import { createAuthedApi, createHono } from "@/hono/factory";
 import { forbidden, orNotFound, parseJson } from "@/hono/http";
 
 const DAILY_POST_LIMIT = 50;
+
+/** Schemat domeny podstawia `mentions: []` także bez tego pola w żądaniu, a edycja musi
+ * rozróżnić brak pola (wspomnienia bez zmian, np. PATCH samych zdjęć) od pustej listy. */
+const patchSchema = updatePostSchema.extend({
+	mentions: updatePostSchema.shape.mentions.removeDefault().optional(),
+});
 
 const postsEndpoint = createAuthedApi();
 
@@ -63,17 +68,19 @@ postsEndpoint.post("/", async (c) => {
 	const mentionUserIds = data.mentions.map((m) => m.userId);
 	if (mentionUserIds.length > 0) {
 		await createMentions({ postId: post.post.id, commentId: null, userIds: mentionUserIds });
+		c.executionCtx.waitUntil(
+			notifyMentions(c.env, {
+				postId: post.post.id,
+				actorId: user.userId,
+				actorName: user.name,
+				userIds: mentionUserIds,
+			}),
+		);
 	}
 
-	const pushDeps = buildPushDeps(c.env, post.post.id, "post");
-	if (pushDeps) {
-		c.executionCtx.waitUntil(notifyNewPost(pushDeps, user.userId, user.name, post.post.id));
-		if (mentionUserIds.length > 0) {
-			c.executionCtx.waitUntil(
-				notifyMentions(pushDeps, user.userId, user.name, mentionUserIds, post.post.id),
-			);
-		}
-	}
+	c.executionCtx.waitUntil(
+		notifyNewPost(c.env, { postId: post.post.id, authorId: user.userId, authorName: user.name }),
+	);
 
 	return c.json({ data: post.post }, 201);
 });
@@ -124,7 +131,7 @@ postsEndpoint.post("/:id/poll/vote", async (c) => {
 
 postsEndpoint.patch("/:id", async (c) => {
 	const user = c.get("user");
-	const data = await parseJson(c, updatePostSchema);
+	const data = await parseJson(c, patchSchema);
 
 	const post = await orNotFound(getPostById(c.req.param("id")));
 
@@ -159,17 +166,20 @@ postsEndpoint.patch("/:id", async (c) => {
 		location: data.location,
 	});
 
-	const mentionUserIds = data.mentions.map((m) => m.userId);
-	if (mentionUserIds.length > 0) {
-		// Edycja opisu: replace mentions — usuń stare, stwórz nowe z aktualnej treści.
+	if (data.mentions !== undefined) {
 		await deleteMentionsByPost(post.id);
-		await createMentions({ postId: post.id, commentId: null, userIds: mentionUserIds });
 	}
 
-	const pushDeps = buildPushDeps(c.env, post.id, "post");
-	if (pushDeps && mentionUserIds.length > 0) {
+	const mentionUserIds = data.mentions?.map((m) => m.userId) ?? [];
+	if (mentionUserIds.length > 0) {
+		await createMentions({ postId: post.id, commentId: null, userIds: mentionUserIds });
 		c.executionCtx.waitUntil(
-			notifyMentions(pushDeps, user.userId, user.name, mentionUserIds, post.id),
+			notifyMentions(c.env, {
+				postId: post.id,
+				actorId: user.userId,
+				actorName: user.name,
+				userIds: mentionUserIds,
+			}),
 		);
 	}
 
@@ -185,9 +195,9 @@ postsEndpoint.delete("/:id", async (c) => {
 		throw forbidden();
 	}
 
-	// Soft-delete posta + kaskadowe usunięcie jego zakładek u wszystkich userów (#131)
-	// oraz elementów pożyczonych do albumów (#174). Niezależne operacje na różnych
-	// tabelach → Promise.all (brak sekwencyjnych round-tripów).
+	// Soft-delete posta + kaskada: zakładki u wszystkich userów (#131), elementy
+	// pożyczone do albumów (#174), przypięcie i wspomnienia. Niezależne operacje
+	// na różnych tabelach → Promise.all (brak sekwencyjnych round-tripów).
 	await Promise.all([
 		softDeletePost(post.id),
 		deleteBookmarksByPost(post.id),
@@ -195,6 +205,8 @@ postsEndpoint.delete("/:id", async (c) => {
 			kind: "post_photo",
 			refs: post.images.map((image) => image.cfImageId),
 		}),
+		unpinPost(post.id),
+		deleteMentionsByPost(post.id),
 	]);
 
 	// Pliki (#243): usunięcie posta czyści wiersze i obiekty R2 natychmiast
@@ -204,7 +216,7 @@ postsEndpoint.delete("/:id", async (c) => {
 	// Kaskada YouTube (Video v2 F3 #197, us story 15): po jednym fire-and-forget
 	// delete na wideo posta — błąd YouTube nigdy nie wywraca żądania (#197).
 	for (const video of post.videos) {
-		fireAndForgetYoutubeDelete(c.executionCtx, c.env, video.youtubeVideoId);
+		deleteYoutubeVideoInBackground(c.executionCtx, c.env, video.youtubeVideoId);
 	}
 
 	return c.json({ data: { id: post.id } });

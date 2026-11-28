@@ -2,8 +2,11 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import { apiErrorMessage } from "@/api/client";
+import { fetchAdminStats, fetchLeaderboards, statsKeys } from "@/api/stats";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { LeaderboardCategory, LeaderboardEntry, StatsSummary } from "@/db/stats";
+import { LEADERBOARD_CATEGORIES } from "@/db/stats/categories";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/app/stats")({
@@ -19,41 +22,29 @@ const LEADERBOARD_TITLES: Record<LeaderboardCategory, string> = {
 	"mentions-made": "Wzmianki (nadane)",
 };
 
-const LEADERBOARD_ORDER: LeaderboardCategory[] = [
-	"posts",
-	"comments",
-	"photos",
-	"reactions",
-	"mentions-received",
-	"mentions-made",
-];
-
-type Leaderboards = Record<LeaderboardCategory, LeaderboardEntry[]>;
+const LEADERBOARD_ERROR = {
+	forbidden: "Brak uprawnień",
+	fallback: "Nie udało się pobrać rankingów",
+};
+const ADMIN_STATS_ERROR = {
+	forbidden: "Brak uprawnień",
+	fallback: "Nie udało się pobrać statystyk",
+};
 
 function StatsPage() {
 	const { session } = Route.useRouteContext();
 	const isAdmin = session.role === "admin";
 
 	const leaderboardsQuery = useQuery({
-		queryKey: ["stats", "leaderboard"],
-		queryFn: async (): Promise<Leaderboards> => {
-			const res = await fetch("/api/app/stats/leaderboard?limit=3");
-			if (!res.ok) throw new Error("Nie udało się pobrać rankingów");
-			const json = (await res.json()) as { data: Leaderboards };
-			return json.data;
-		},
+		queryKey: statsKeys.leaderboard,
+		queryFn: fetchLeaderboards,
 	});
 
 	// Sekcja admina (DAU/WAU/zdjęcia/push/łącznie) — tylko dla admina.
 	const adminStatsQuery = useQuery({
-		queryKey: ["admin", "stats"],
+		queryKey: statsKeys.adminSummary,
 		enabled: isAdmin,
-		queryFn: async (): Promise<StatsSummary> => {
-			const res = await fetch("/api/admin/stats");
-			if (!res.ok) throw new Error("Nie udało się pobrać statystyk");
-			const json = (await res.json()) as { data: StatsSummary };
-			return json.data;
-		},
+		queryFn: fetchAdminStats,
 	});
 
 	return (
@@ -77,12 +68,14 @@ function StatsPage() {
 					</div>
 				)}
 				{leaderboardsQuery.isError && (
-					<p className="text-sm text-destructive">{leaderboardsQuery.error.message}</p>
+					<p className="text-sm text-destructive">
+						{apiErrorMessage(leaderboardsQuery.error, LEADERBOARD_ERROR)}
+					</p>
 				)}
 
 				{leaderboardsQuery.data && (
 					<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-						{LEADERBOARD_ORDER.map((category) => (
+						{LEADERBOARD_CATEGORIES.map((category) => (
 							<LeaderboardCard
 								key={category}
 								title={LEADERBOARD_TITLES[category]}
@@ -151,7 +144,11 @@ function AdminSection({ query }: { query: ReturnType<typeof useQuery<StatsSummar
 					<Skeleton className="h-20 rounded-lg" />
 				</div>
 			)}
-			{query.isError && <p className="text-sm text-destructive">{query.error.message}</p>}
+			{query.isError && (
+				<p className="text-sm text-destructive">
+					{apiErrorMessage(query.error, ADMIN_STATS_ERROR)}
+				</p>
+			)}
 
 			{query.data && (
 				<>

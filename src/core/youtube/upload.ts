@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// YouTube resumable upload (F2). Pure over an injected config + fetcher:
+// YouTube resumable upload (F2). Pure over an injected fetcher:
 // tests mock only Google's API (system boundary), never our own modules.
 
 import { AppError } from "@/core/errors";
-import { type YoutubeConfig, youtubeError } from "./oauth";
+import { youtubeError } from "./oauth";
 
 const UPLOAD_ENDPOINT = "https://www.googleapis.com/upload/youtube/v3/videos";
 
@@ -24,7 +24,6 @@ export interface StartUploadMeta {
 export async function startResumableUpload(
 	accessToken: string,
 	meta: StartUploadMeta,
-	_config: YoutubeConfig,
 	fetchFn: typeof fetch = fetch,
 ): Promise<{ sessionUrl: string }> {
 	const url = `${UPLOAD_ENDPOINT}?uploadType=resumable&part=snippet,status`;
@@ -63,7 +62,7 @@ export interface YoutubeThumbnails {
  * (malejąco po rozdzielczości). Zawsze zwraca ciąg — `""` jako ostateczny
  * fallback (YouTube zawsze zwraca co najmniej `default`).
  */
-export function pickThumbnail(snippet: { thumbnails?: YoutubeThumbnails }): string {
+function pickThumbnail(snippet: { thumbnails?: YoutubeThumbnails }): string {
 	const t = snippet.thumbnails;
 	return (
 		t?.maxres?.url ?? t?.standard?.url ?? t?.high?.url ?? t?.medium?.url ?? t?.default?.url ?? ""
@@ -94,7 +93,6 @@ export async function forwardChunk(
 	sessionUrl: string,
 	range: ChunkRange,
 	body: BodyInit,
-	_config: YoutubeConfig,
 	fetchFn: typeof fetch = fetch,
 ): Promise<ForwardChunkResult> {
 	const init: RequestInit & { duplex?: "half" } = {

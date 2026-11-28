@@ -1,24 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Założenia kontraktu (#171/#172):
+// Założenia kontraktu (#171):
 // - Dialog pobiera GET /api/app/albums?addable=1 dopiero po otwarciu (enabled: open).
-// - Wybór albumu: POST /api/app/albums/:id/items z { kind, refs: [itemRef] }.
+// - Wybór albumu: POST /api/app/albums/:id/items z { kind: "post_photo", refs: [itemRef] }.
 // - Pusta lista → „Nie masz albumów, musisz najpierw stworzyć." + skrót do
-//   AlbumCreateDialog („Stwórz album" otwiera flow tworzenia z F1).
-// - Trigger bierze styl i treść od mount-pointu (deep module); dialog +
-//   komunikaty błędów (sonner) są wspólne.
+//   podstrony tworzenia albumu (/app/new-album).
+// - Trigger bierze styl i treść od mount-pointu (deep module); błąd dodawania
+//   trafia do toastu (sonner).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
-import { afterEach, vi } from "vitest";
 import { AddToAlbumButton } from "./add-to-album-button";
 
 vi.mock("sonner", () => ({
 	toast: { success: vi.fn(), error: vi.fn() },
 }));
 
-// Reviza #187: skrót „Stwórz album" nawiguje na /app/new-album zamiast
-// otwierać dialog tworzenia (dialog usunięty).
 const mockNavigate = vi.fn();
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => mockNavigate,
@@ -33,7 +30,7 @@ function createWrapper() {
 	};
 }
 
-/** fetch: GET addable → lista albumów; POST .../items → 201 (albo init.fail). */
+/** fetch: GET addable → lista albumów; POST .../items → 201 (albo 403 przy failPost). */
 function mockAddableApi(
 	albums: { id: string; title: string }[] = [{ id: "a1", title: "Wakacje" }],
 	opts: { failPost?: boolean } = {},
@@ -60,19 +57,9 @@ function mockAddableApi(
 	});
 }
 
-interface RenderProps {
-	kind?: "post_photo" | "video";
-	itemRef?: string;
-	ariaLabel?: string;
-}
-
-function renderButton({
-	kind = "post_photo",
-	itemRef = "cf-9",
-	ariaLabel = "Dodaj zdjęcie do albumu",
-}: RenderProps = {}) {
+function renderButton(itemRef = "cf-9", ariaLabel = "Dodaj zdjęcie do albumu") {
 	return render(
-		<AddToAlbumButton kind={kind} itemRef={itemRef} ariaLabel={ariaLabel} className="trigger-x">
+		<AddToAlbumButton itemRef={itemRef} ariaLabel={ariaLabel} className="trigger-x">
 			<span>Ikonka</span>
 		</AddToAlbumButton>,
 		{ wrapper: createWrapper() },
@@ -81,6 +68,12 @@ function renderButton({
 
 function openDialog() {
 	fireEvent.click(screen.getByRole("button", { name: "Dodaj zdjęcie do albumu" }));
+}
+
+function findPost(fetchSpy: ReturnType<typeof mockAddableApi>) {
+	return fetchSpy.mock.calls.find(
+		([, init]) => (init as RequestInit | undefined)?.method === "POST",
+	);
 }
 
 afterEach(() => {
@@ -115,13 +108,13 @@ describe("AddToAlbumButton", () => {
 			expect(screen.getByText("Wakacje")).not.toBeNull();
 		});
 		expect(screen.getByText("Święta")).not.toBeNull();
-		expect(fetchSpy).toHaveBeenCalledWith("/api/app/albums?addable=1");
+		expect(fetchSpy).toHaveBeenCalledWith("/api/app/albums?addable=1", { method: "GET" });
 	});
 
-	it("adds the photo to the chosen album (POST with kind and cfImageId ref)", async () => {
+	it("adds the photo to the chosen album (POST with the post_photo kind and cfImageId ref)", async () => {
 		const fetchSpy = mockAddableApi();
 		vi.stubGlobal("fetch", fetchSpy);
-		renderButton();
+		renderButton("cf-9");
 
 		openDialog();
 		await waitFor(() => screen.getByText("Wakacje"));
@@ -129,35 +122,12 @@ describe("AddToAlbumButton", () => {
 
 		// Bez toastu sukcesu (revizja usera #173) — czekamy na sam POST.
 		await waitFor(() => {
-			expect(fetchSpy.mock.calls.some(([, init]) => (init as RequestInit)?.method === "POST")).toBe(
-				true,
-			);
+			expect(findPost(fetchSpy)).toBeDefined();
 		});
-		const post = fetchSpy.mock.calls.find(([, init]) => (init as RequestInit)?.method === "POST");
-		expect(post).toBeDefined();
-		const [url, init] = post as [string, RequestInit];
+		const [url, init] = findPost(fetchSpy) as [string, RequestInit];
 		expect(url).toBe("/api/app/albums/a1/items");
 		expect(JSON.parse(init.body as string)).toEqual({ kind: "post_photo", refs: ["cf-9"] });
-	});
-
-	it("adds a video with kind video and the video id as ref (#172)", async () => {
-		const fetchSpy = mockAddableApi();
-		vi.stubGlobal("fetch", fetchSpy);
-		renderButton({ kind: "video", itemRef: "yt-1", ariaLabel: "Dodaj wideo do albumu" });
-
-		fireEvent.click(screen.getByRole("button", { name: "Dodaj wideo do albumu" }));
-		await waitFor(() => screen.getByText("Wakacje"));
-		fireEvent.click(screen.getByText("Wakacje"));
-
-		// Bez toastu sukcesu (revizja usera #173) — czekamy na sam POST.
-		await waitFor(() => {
-			expect(fetchSpy.mock.calls.some(([, init]) => (init as RequestInit)?.method === "POST")).toBe(
-				true,
-			);
-		});
-		const post = fetchSpy.mock.calls.find(([, init]) => (init as RequestInit)?.method === "POST");
-		const [, init] = post as [string, RequestInit];
-		expect(JSON.parse(init.body as string)).toEqual({ kind: "video", refs: ["yt-1"] });
+		expect(mockToast.error).not.toHaveBeenCalled();
 	});
 
 	it("shows the empty state with a working create shortcut", async () => {
@@ -170,7 +140,7 @@ describe("AddToAlbumButton", () => {
 			expect(screen.getByText(/Nie masz albumów, musisz najpierw stworzyć/i)).not.toBeNull();
 		});
 		fireEvent.click(screen.getByRole("button", { name: "Stwórz album" }));
-		// Reviza #187: skrót zamyka dialog i nawiguje na /app/new-album.
+		// Skrót zamyka dialog i nawiguje na /app/new-album.
 		expect(mockNavigate).toHaveBeenCalledWith({ to: "/app/new-album" });
 	});
 

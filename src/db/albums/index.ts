@@ -4,6 +4,7 @@ export type {
 	Album,
 	AlbumItem,
 	AlbumTile,
+	AlbumWithItems,
 	CreateAlbumResult,
 } from "./queries";
 export {

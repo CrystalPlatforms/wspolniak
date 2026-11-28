@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { QueryClient } from "@tanstack/react-query";
-import { feedQueryKey } from "@/components/app/feed-query";
+import { postKeys } from "@/api/posts";
+import { MAX_DESCRIPTION_LENGTH } from "@/db/posts/schema";
 import { compressImage } from "@/images/compress";
 import { type ImageUploadProgress, UploadFlowError } from "@/images/upload";
 import { FakeXHR } from "@/test/fake-xhr";
@@ -9,6 +10,7 @@ import {
 	PUBLISH_BAR_DURATION_MS,
 	type PublishPostInput,
 	runPublishFlow,
+	uploadPostFilesForCreate,
 	uploadVideoPlan,
 	VideoNotConnectedError,
 } from "./use-publish-post";
@@ -61,7 +63,7 @@ describe("runPublishFlow", () => {
 		await vi.advanceTimersByTimeAsync(1);
 		await flow;
 
-		expect(refetchSpy).toHaveBeenCalledWith({ queryKey: feedQueryKey });
+		expect(refetchSpy).toHaveBeenCalledWith({ queryKey: postKeys.feed() });
 		expect(refetchSpy).toHaveBeenCalledBefore(navigate);
 		// Brak wideo → navigate bez flagi videoPublished.
 		expect(navigate).toHaveBeenCalledWith({ to: "/app" });
@@ -124,7 +126,7 @@ describe("runPublishFlow", () => {
 			queryClient: qc,
 			createPostFn,
 			startedAt: 0,
-			uploadVideoFn: vi.fn(async (_input, _onProgress, _deps) => ({
+			uploadVideoFn: vi.fn(async () => ({
 				youtubeVideoId: "yt-abc",
 				thumbnailUrl: "https://i.ytimg.com/vi/yt-abc/default.jpg",
 			})),
@@ -487,7 +489,7 @@ describe("createPost", () => {
 		expect(flowError.message).not.toContain("Load failed");
 	});
 
-	it("HTTP 400 z serwera → detail zawiera komunikat błędu serwera (np. dlugość opisu)", async () => {
+	it("HTTP 400 z serwera → komunikat serwera + detail ze statusem i błędami pól", async () => {
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async () => ({
@@ -503,7 +505,7 @@ describe("createPost", () => {
 		);
 
 		const error = await createPost({
-			description: "za długi",
+			description: "niepoprawny",
 			files: [],
 			pendingVideos: [],
 			mentions: [],
@@ -512,27 +514,24 @@ describe("createPost", () => {
 		expect(error).toBeInstanceOf(UploadFlowError);
 		const flowError = error as UploadFlowError;
 		expect(flowError.kind).toBe("http");
-		expect(flowError.detail).toContain("HTTP 400");
-		expect(flowError.detail).toContain("Validation failed");
+		expect(flowError.message).toBe("Validation failed");
+		expect(flowError.detail).toBe(
+			"HTTP 400 — description: Too big: expected string to have <=2000 characters",
+		);
 	});
 
-	it("HTTP 400 za długi opis → konkretny komunikat 'tekst za długi' zamiast ogólnego", async () => {
+	it("HTTP 429 (dzienny limit) → komunikat serwera, bez przepisywania limitu na kliencie", async () => {
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async () => ({
 				ok: false,
-				status: 400,
-				json: async () => ({
-					error: "Validation failed",
-					details: {
-						fieldErrors: { description: ["Too big: expected string to have <=2000 characters"] },
-					},
-				}),
+				status: 429,
+				json: async () => ({ error: "Osiągnięto dzienny limit postów (50)" }),
 			})),
 		);
 
 		const error = await createPost({
-			description: "za długi",
+			description: "kolejny post",
 			files: [],
 			pendingVideos: [],
 			mentions: [],
@@ -540,8 +539,80 @@ describe("createPost", () => {
 
 		expect(error).toBeInstanceOf(UploadFlowError);
 		const flowError = error as UploadFlowError;
-		expect(flowError.message).toContain("za długi");
-		expect(flowError.message).toContain("2000");
+		expect(flowError.kind).toBe("http");
+		expect(flowError.message).toBe("Osiągnięto dzienny limit postów (50)");
+		expect(flowError.detail).toContain("HTTP 429");
+	});
+
+	it("opis dłuższy niż MAX_DESCRIPTION_LENGTH odrzucany przed wysłaniem czegokolwiek", async () => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+
+		const error = await createPost({
+			description: "a".repeat(MAX_DESCRIPTION_LENGTH + 1),
+			files: [],
+			pendingVideos: [],
+			mentions: [],
+		}).catch((e: unknown) => e);
+
+		expect(error).toBeInstanceOf(UploadFlowError);
+		const flowError = error as UploadFlowError;
+		expect(flowError.step).toBe("create-post");
+		expect(flowError.message).toBe(
+			`Tekst posta jest za długi — limit to ${MAX_DESCRIPTION_LENGTH} znaków (wpisanych: ${
+				MAX_DESCRIPTION_LENGTH + 1
+			})`,
+		);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+});
+
+describe("uploadPostFilesForCreate", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	const file = new File(["abc"], "dokument.pdf", { type: "application/pdf" });
+	const uploaded = { key: "k-1", name: "dokument.pdf", size: 3, mimeType: "application/pdf" };
+
+	it("wysyła multipart POST z jednym plikiem i zwraca metadane z serwera", async () => {
+		const inits: RequestInit[] = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (_url: string, init?: RequestInit) => {
+				inits.push(init ?? {});
+				return { ok: true, status: 201, json: async () => ({ data: uploaded }) };
+			}),
+		);
+
+		await expect(uploadPostFilesForCreate([file])).resolves.toEqual([uploaded]);
+
+		expect(inits).toHaveLength(1);
+		expect(inits[0]?.method).toBe("POST");
+		const sent = (inits[0]?.body as FormData).get("file");
+		expect(sent).toBeInstanceOf(File);
+		expect(sent).toMatchObject({ name: "dokument.pdf", size: 3, type: "application/pdf" });
+	});
+
+	it("odpowiedź nie-OK → UploadFlowError (http, create-post) ze statusem i przyczyną serwera", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: false,
+				status: 400,
+				json: async () => ({ error: "Plik przekracza limit 19 MB" }),
+			})),
+		);
+
+		const error = await uploadPostFilesForCreate([file]).catch((e: unknown) => e);
+
+		expect(error).toBeInstanceOf(UploadFlowError);
+		expect(error).toMatchObject({
+			step: "create-post",
+			kind: "http",
+			message: "Nie udało się wysłać plików",
+			detail: "HTTP 400 — Plik przekracza limit 19 MB",
+		});
 	});
 });
 

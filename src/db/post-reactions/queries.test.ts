@@ -1,280 +1,238 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { InferSelectModel } from "drizzle-orm";
+// @vitest-environment node
+
+import { comments } from "@/db/comments/table";
+import { seedPost, seedRow, seedUser, setupTestDb } from "@/test/db";
+import {
+	deleteReaction,
+	getReactionCounts,
+	getReactionsWithUsers,
+	getUserReaction,
+	upsertReaction,
+} from "./queries";
 import { postReactions } from "./table";
 
-vi.mock("@/db/setup", () => ({
-	getDb: vi.fn(),
-}));
+setupTestDb();
 
-import { getDb } from "@/db/setup";
+vi.mock("@/db/setup", async () => {
+	const { testDb } = await import("@/test/db");
+	return { getDb: () => testDb() };
+});
 
-const mockGetDb = vi.mocked(getDb);
+const OLD = new Date("2026-01-01T10:00:00Z");
 
-const now = new Date();
-
-function mockReaction(overrides: Partial<Record<string, unknown>> = {}) {
-	return {
-		id: "reaction-1",
-		postId: "post-1",
-		commentId: null,
-		userId: "user-1",
-		reactionType: "heart" as const,
-		createdAt: now,
-		updatedAt: now,
-		...overrides,
-	};
-}
-
-type ReactionRow = InferSelectModel<typeof postReactions>;
-
-function mockInsertChain(returningRows: ReactionRow[]) {
-	const mockReturning = vi.fn().mockResolvedValue(returningRows);
-	const mockOnConflictDoUpdate = vi.fn().mockReturnValue({ returning: mockReturning });
-	const mockValues = vi.fn().mockReturnValue({ onConflictDoUpdate: mockOnConflictDoUpdate });
-	const mockInsert = vi.fn().mockReturnValue({ values: mockValues });
-	mockGetDb.mockReturnValue({ insert: mockInsert } as never);
-	return { mockInsert, mockValues, mockOnConflictDoUpdate };
+async function seedTarget() {
+	const { post, authorId } = await seedPost();
+	const comment = await seedRow(comments, {
+		id: "c-1",
+		postId: post.id,
+		authorId,
+		body: "Komentarz",
+	});
+	const postTarget = { kind: "post", postId: post.id } as const;
+	const commentTarget = { kind: "comment", postId: post.id, commentId: comment.id } as const;
+	return { post, authorId, comment, postTarget, commentTarget };
 }
 
 describe("upsertReaction", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
+	it("stores a post-level reaction with comment_id null and returns the stored row", async () => {
+		const { postTarget } = await seedTarget();
+		const user = await seedUser();
 
-	it("persists a POST reaction with comment_id null", async () => {
-		const { mockValues, mockOnConflictDoUpdate } = mockInsertChain([mockReaction()]);
-		const { upsertReaction } = await import("./queries");
-
-		await upsertReaction({
-			target: { kind: "post", postId: "post-1" },
-			userId: "user-1",
+		const reaction = await upsertReaction({
+			target: postTarget,
+			userId: user.id,
 			reactionType: "heart",
 		});
 
-		expect(mockValues).toHaveBeenCalledWith(
-			expect.objectContaining({
-				postId: "post-1",
-				commentId: null,
-				userId: "user-1",
-				reactionType: "heart",
-			}),
-		);
-		expect(mockOnConflictDoUpdate).toHaveBeenCalledWith(
-			expect.objectContaining({
-				target: expect.arrayContaining([postReactions.postId, postReactions.userId]),
-			}),
-		);
+		expect(reaction).toMatchObject({
+			postId: postTarget.postId,
+			commentId: null,
+			userId: user.id,
+			reactionType: "heart",
+		});
+		expect(await getUserReaction(postTarget, user.id)).toEqual(reaction);
 	});
 
-	it("persists a COMMENT reaction with comment_id set", async () => {
-		const { mockValues, mockOnConflictDoUpdate } = mockInsertChain([
-			mockReaction({ commentId: "comment-1" }),
-		]);
-		const { upsertReaction } = await import("./queries");
+	it("changes the type of an existing reaction instead of adding a second row", async () => {
+		const { postTarget } = await seedTarget();
+		const user = await seedUser();
+		await seedRow(postReactions, {
+			id: "r-1",
+			postId: postTarget.postId,
+			userId: user.id,
+			reactionType: "heart",
+			createdAt: OLD,
+			updatedAt: OLD,
+		});
+		const before = Date.now();
 
-		await upsertReaction({
-			target: { kind: "comment", postId: "post-1", commentId: "comment-1" },
-			userId: "user-1",
+		const changed = await upsertReaction({
+			target: postTarget,
+			userId: user.id,
 			reactionType: "flame",
 		});
 
-		expect(mockValues).toHaveBeenCalledWith(
-			expect.objectContaining({
-				postId: "post-1",
-				commentId: "comment-1",
-				userId: "user-1",
-				reactionType: "flame",
-			}),
-		);
-		expect(mockOnConflictDoUpdate).toHaveBeenCalledWith(
-			expect.objectContaining({
-				target: expect.arrayContaining([postReactions.commentId, postReactions.userId]),
-			}),
-		);
+		expect(changed).toMatchObject({ id: "r-1", reactionType: "flame", createdAt: OLD });
+		expect(changed.updatedAt.getTime()).toBeGreaterThanOrEqual(before);
+		expect(await getReactionCounts(postTarget)).toEqual(new Map([["flame", 1]]));
 	});
 
-	it("throws when no rows are returned", async () => {
-		mockInsertChain([]);
-		const { upsertReaction } = await import("./queries");
+	it("keeps the reactions of different users apart", async () => {
+		const { postTarget } = await seedTarget();
+		const ania = await seedUser({ name: "Ania" });
+		const tomek = await seedUser({ name: "Tomek" });
 
-		await expect(
-			upsertReaction({
-				target: { kind: "post", postId: "post-1" },
-				userId: "user-1",
-				reactionType: "heart",
-			}),
-		).rejects.toThrow();
-	});
-});
+		await upsertReaction({ target: postTarget, userId: ania.id, reactionType: "heart" });
+		await upsertReaction({ target: postTarget, userId: tomek.id, reactionType: "heart" });
 
-describe("getReactionCounts", () => {
-	function mockCountsChain(rows: { reactionType: string; count: number }[]) {
-		const mockGroupBy = vi.fn().mockResolvedValue(rows);
-		const mockWhere = vi.fn().mockReturnValue({ groupBy: mockGroupBy });
-		const mockFrom = vi.fn().mockReturnValue({ where: mockWhere });
-		const mockSelect = vi.fn().mockReturnValue({ from: mockFrom });
-		mockGetDb.mockReturnValue({ select: mockSelect } as never);
-		return { mockWhere };
-	}
-
-	beforeEach(() => {
-		vi.clearAllMocks();
+		expect(await getReactionCounts(postTarget)).toEqual(new Map([["heart", 2]]));
 	});
 
-	it("returns counts grouped by type for a POST target", async () => {
-		const { mockWhere } = mockCountsChain([
-			{ reactionType: "heart", count: 5 },
-			{ reactionType: "flame", count: 2 },
-		]);
-		const { getReactionCounts } = await import("./queries");
+	it("stores a comment-level reaction bound to that comment", async () => {
+		const { commentTarget } = await seedTarget();
+		const user = await seedUser();
 
-		const result = await getReactionCounts({ kind: "post", postId: "post-1" });
-
-		expect(result.get("heart")).toBe(5);
-		expect(result.get("flame")).toBe(2);
-		// post target must apply a filter (excludes comment reactions)
-		expect(mockWhere).toHaveBeenCalledTimes(1);
-	});
-
-	it("returns counts grouped by type for a COMMENT target", async () => {
-		const { mockWhere } = mockCountsChain([{ reactionType: "laugh", count: 3 }]);
-		const { getReactionCounts } = await import("./queries");
-
-		const result = await getReactionCounts({
-			kind: "comment",
-			postId: "post-1",
-			commentId: "comment-1",
+		const reaction = await upsertReaction({
+			target: commentTarget,
+			userId: user.id,
+			reactionType: "laugh",
 		});
 
-		expect(result.get("laugh")).toBe(3);
-		expect(mockWhere).toHaveBeenCalledTimes(1);
+		expect(reaction).toMatchObject({
+			postId: commentTarget.postId,
+			commentId: commentTarget.commentId,
+			reactionType: "laugh",
+		});
+		expect(await getUserReaction(commentTarget, user.id)).toEqual(reaction);
 	});
 
-	it("returns empty map when no reactions exist", async () => {
-		mockCountsChain([]);
-		const { getReactionCounts } = await import("./queries");
+	it("lets the same user react to the post and to its comment separately", async () => {
+		const { postTarget, commentTarget } = await seedTarget();
+		const user = await seedUser();
 
-		const result = await getReactionCounts({ kind: "post", postId: "post-1" });
+		const onPost = await upsertReaction({
+			target: postTarget,
+			userId: user.id,
+			reactionType: "heart",
+		});
+		const onComment = await upsertReaction({
+			target: commentTarget,
+			userId: user.id,
+			reactionType: "wow",
+		});
 
-		expect(result.size).toBe(0);
-	});
-});
-
-describe("getUserReaction", () => {
-	function mockSelectChain(mockRows: ReactionRow[]) {
-		const mockWhere = vi.fn().mockResolvedValue(mockRows);
-		const mockFrom = vi.fn().mockReturnValue({ where: mockWhere });
-		const mockSelect = vi.fn().mockReturnValue({ from: mockFrom });
-		mockGetDb.mockReturnValue({ select: mockSelect } as never);
-		return { mockWhere };
-	}
-
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("returns the user reaction for a COMMENT target", async () => {
-		mockSelectChain([mockReaction({ commentId: "comment-1", reactionType: "laugh" })]);
-		const { getUserReaction } = await import("./queries");
-
-		const result = await getUserReaction(
-			{ kind: "comment", postId: "post-1", commentId: "comment-1" },
-			"user-1",
-		);
-
-		expect(result).not.toBeNull();
-		expect(result?.reactionType).toBe("laugh");
-		expect(result?.commentId).toBe("comment-1");
-	});
-
-	it("returns null when the user has not reacted", async () => {
-		mockSelectChain([]);
-		const { getUserReaction } = await import("./queries");
-
-		const result = await getUserReaction(
-			{ kind: "comment", postId: "post-1", commentId: "comment-1" },
-			"user-1",
-		);
-
-		expect(result).toBeNull();
+		expect(onPost.commentId).toBeNull();
+		expect(onComment.commentId).toBe(commentTarget.commentId);
+		expect(await getUserReaction(postTarget, user.id)).toEqual(onPost);
+		expect(await getUserReaction(commentTarget, user.id)).toEqual(onComment);
 	});
 });
 
 describe("deleteReaction", () => {
-	function mockDeleteChain(returningRows: ReactionRow[]) {
-		const mockReturning = vi.fn().mockResolvedValue(returningRows);
-		const mockWhere = vi.fn().mockReturnValue({ returning: mockReturning });
-		const mockDelete = vi.fn().mockReturnValue({ where: mockWhere });
-		mockGetDb.mockReturnValue({ delete: mockDelete } as never);
-		return { mockDelete, mockWhere };
-	}
+	it("removes the user's reaction and reports that it existed", async () => {
+		const { postTarget } = await seedTarget();
+		const user = await seedUser();
+		await upsertReaction({ target: postTarget, userId: user.id, reactionType: "heart" });
 
-	beforeEach(() => {
-		vi.clearAllMocks();
+		expect(await deleteReaction(postTarget, user.id)).toBe(true);
+		expect(await getUserReaction(postTarget, user.id)).toBeNull();
 	});
 
-	it("deletes the user reaction for a POST target and reports it existed", async () => {
-		const { mockWhere } = mockDeleteChain([mockReaction()]);
-		const { deleteReaction } = await import("./queries");
+	it("returns false when there is nothing to remove", async () => {
+		const { postTarget, commentTarget } = await seedTarget();
+		const user = await seedUser();
+		await upsertReaction({ target: postTarget, userId: user.id, reactionType: "heart" });
 
-		const existed = await deleteReaction({ kind: "post", postId: "post-1" }, "user-1");
-
-		expect(existed).toBe(true);
-		// deletes scoped to both the target and the user
-		expect(mockWhere).toHaveBeenCalledTimes(1);
+		expect(await deleteReaction(postTarget, "u-nobody")).toBe(false);
+		expect(await deleteReaction(commentTarget, user.id)).toBe(false);
 	});
 
-	it("reports false when there was no reaction to delete", async () => {
-		mockDeleteChain([]);
-		const { deleteReaction } = await import("./queries");
+	it("does not touch other users' reactions or the user's comment-level reaction", async () => {
+		const { postTarget, commentTarget } = await seedTarget();
+		const user = await seedUser({ name: "Ania" });
+		const other = await seedUser({ name: "Tomek" });
+		const onComment = await upsertReaction({
+			target: commentTarget,
+			userId: user.id,
+			reactionType: "wow",
+		});
+		const ofOther = await upsertReaction({
+			target: postTarget,
+			userId: other.id,
+			reactionType: "heart",
+		});
+		await upsertReaction({ target: postTarget, userId: user.id, reactionType: "heart" });
 
-		const existed = await deleteReaction(
-			{ kind: "comment", postId: "post-1", commentId: "comment-1" },
-			"user-1",
-		);
+		await deleteReaction(postTarget, user.id);
 
-		expect(existed).toBe(false);
+		expect(await getUserReaction(commentTarget, user.id)).toEqual(onComment);
+		expect(await getUserReaction(postTarget, other.id)).toEqual(ofOther);
+		expect(await getReactionCounts(postTarget)).toEqual(new Map([["heart", 1]]));
+	});
+});
+
+describe("getReactionCounts", () => {
+	it("counts post-level reactions per type and ignores comment-level ones", async () => {
+		const { postTarget, commentTarget } = await seedTarget();
+		const first = await seedUser();
+		const second = await seedUser();
+		const third = await seedUser();
+		await upsertReaction({ target: postTarget, userId: first.id, reactionType: "heart" });
+		await upsertReaction({ target: postTarget, userId: second.id, reactionType: "heart" });
+		await upsertReaction({ target: postTarget, userId: third.id, reactionType: "flame" });
+		await upsertReaction({ target: commentTarget, userId: first.id, reactionType: "laugh" });
+
+		const counts = await getReactionCounts(postTarget);
+
+		expect(Object.fromEntries(counts)).toEqual({ heart: 2, flame: 1 });
+		expect(Object.fromEntries(await getReactionCounts(commentTarget))).toEqual({ laugh: 1 });
+	});
+
+	it("returns an empty map when nobody reacted", async () => {
+		const { postTarget } = await seedTarget();
+
+		expect((await getReactionCounts(postTarget)).size).toBe(0);
+	});
+});
+
+describe("getUserReaction", () => {
+	it("returns null for a user without a reaction on the target", async () => {
+		const { postTarget } = await seedTarget();
+		const user = await seedUser();
+		const other = await seedUser();
+		await upsertReaction({ target: postTarget, userId: other.id, reactionType: "heart" });
+
+		expect(await getUserReaction(postTarget, user.id)).toBeNull();
 	});
 });
 
 describe("getReactionsWithUsers", () => {
-	function mockJoinChain(rows: Record<string, unknown>[]) {
-		const mockWhere = vi.fn().mockResolvedValue(rows);
-		const mockLeftJoin = vi.fn().mockReturnValue({ where: mockWhere });
-		const mockFrom = vi.fn().mockReturnValue({ leftJoin: mockLeftJoin });
-		const mockSelect = vi.fn().mockReturnValue({ from: mockFrom });
-		mockGetDb.mockReturnValue({ select: mockSelect } as never);
-		return { mockWhere };
-	}
-
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("returns reactions joined with user names for a COMMENT target", async () => {
-		mockJoinChain([
-			{
-				id: "r1",
-				postId: "post-1",
-				commentId: "comment-1",
-				userId: "u1",
-				reactionType: "flame",
-				createdAt: now,
-				updatedAt: now,
-				userName: "Tomek",
-			},
-		]);
-		const { getReactionsWithUsers } = await import("./queries");
-
-		const result = await getReactionsWithUsers({
-			kind: "comment",
-			postId: "post-1",
-			commentId: "comment-1",
+	it("joins the author names and reports a missing user as null", async () => {
+		const { postTarget } = await seedTarget();
+		const ania = await seedUser({ name: "Ania" });
+		await upsertReaction({ target: postTarget, userId: ania.id, reactionType: "heart" });
+		await seedRow(postReactions, {
+			id: "r-ghost",
+			postId: postTarget.postId,
+			userId: "u-ghost",
+			reactionType: "flame",
 		});
 
-		expect(result).toHaveLength(1);
-		expect(result[0]?.user?.name).toBe("Tomek");
-		expect(result[0]?.reactionType).toBe("flame");
-		expect(result[0]?.commentId).toBe("comment-1");
+		const reactions = await getReactionsWithUsers(postTarget);
+
+		expect(reactions).toHaveLength(2);
+		expect(reactions).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ userId: ania.id, reactionType: "heart", user: { name: "Ania" } }),
+				expect.objectContaining({ userId: "u-ghost", reactionType: "flame", user: null }),
+			]),
+		);
+	});
+
+	it("returns an empty array for a target without reactions", async () => {
+		const { postTarget } = await seedTarget();
+
+		expect(await getReactionsWithUsers(postTarget)).toEqual([]);
 	});
 });

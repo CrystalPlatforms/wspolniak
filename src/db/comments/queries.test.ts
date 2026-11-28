@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// @vitest-environment node
+import { eq } from "drizzle-orm";
+import { seedPost, seedRow, seedUser, setupTestDb, testDb } from "@/test/db";
 import {
 	canAddReply,
 	countCommentsByPosts,
@@ -12,345 +15,271 @@ import {
 } from "./queries";
 import { comments } from "./table";
 
-vi.mock("@/db/setup", () => ({
-	getDb: vi.fn(),
-}));
+setupTestDb();
 
-import { getDb } from "@/db/setup";
+vi.mock("@/db/setup", async () => {
+	const { testDb } = await import("@/test/db");
+	return { getDb: () => testDb() };
+});
 
-const mockGetDb = vi.mocked(getDb);
+const BASE = new Date("2026-07-14T12:00:00Z");
+const MINUTE = 60_000;
 
-const now = new Date();
+function at(minutes: number): Date {
+	return new Date(BASE.getTime() + minutes * MINUTE);
+}
 
-function mockComment(overrides: Partial<Record<string, unknown>> = {}) {
-	return {
-		id: "comment-1",
-		postId: "post-1",
-		authorId: "user-1",
-		body: "Fajne zdjęcie!",
-		parentId: null,
-		deletedAt: null,
-		createdAt: now,
-		updatedAt: now,
-		...overrides,
-	};
+function seedComment(
+	id: string,
+	postId: string,
+	authorId: string,
+	minutes: number,
+	overrides: { parentId?: string | null; deletedAt?: Date | null; body?: string } = {},
+) {
+	const createdAt = at(minutes);
+	return seedRow(comments, {
+		id,
+		postId,
+		authorId,
+		body: overrides.body ?? `Treść ${id}`,
+		parentId: overrides.parentId ?? null,
+		deletedAt: overrides.deletedAt ?? null,
+		createdAt,
+		updatedAt: createdAt,
+	});
+}
+
+function ids(list: { id: string }[]) {
+	return list.map((comment) => comment.id);
 }
 
 describe("createComment", () => {
-	it("inserts comment and returns it", async () => {
-		const mock = mockComment();
-		const mockReturning = vi.fn().mockResolvedValue([mock]);
-		const mockValues = vi.fn().mockReturnValue({ returning: mockReturning });
-		const mockInsert = vi.fn().mockReturnValue({ values: mockValues });
-		mockGetDb.mockReturnValue({ insert: mockInsert } as never);
+	it("stores a top-level comment and returns the stored row", async () => {
+		const { post, authorId } = await seedPost();
 
-		const result = await createComment({
-			postId: "post-1",
-			authorId: "user-1",
+		const comment = await createComment({ postId: post.id, authorId, body: "Fajne zdjęcie!" });
+
+		expect(comment).toMatchObject({
+			postId: post.id,
+			authorId,
 			body: "Fajne zdjęcie!",
+			parentId: null,
+			deletedAt: null,
 		});
-
-		expect(result.postId).toBe("post-1");
-		expect(result.authorId).toBe("user-1");
-		expect(result.body).toBe("Fajne zdjęcie!");
-		expect(mockInsert).toHaveBeenCalledWith(comments);
+		expect(await getCommentById(comment.id)).toEqual(comment);
 	});
 });
 
 describe("createReply", () => {
-	it("inserts reply with parentId and returns it", async () => {
-		const mock = mockComment({ id: "reply-1", parentId: "parent-1", body: "Odpowiedź!" });
-		const mockReturning = vi.fn().mockResolvedValue([mock]);
-		const mockValues = vi.fn().mockReturnValue({ returning: mockReturning });
-		const mockInsert = vi.fn().mockReturnValue({ values: mockValues });
-		mockGetDb.mockReturnValue({ insert: mockInsert } as never);
+	it("stores a comment with the given parent", async () => {
+		const { post, authorId } = await seedPost();
+		const parent = await createComment({ postId: post.id, authorId, body: "Komentarz" });
 
-		const result = await createReply({
-			postId: "post-1",
-			parentId: "parent-1",
-			authorId: "user-1",
-			body: "Odpowiedź!",
+		const reply = await createReply({
+			postId: post.id,
+			parentId: parent.id,
+			authorId,
+			body: "Odpowiedź",
 		});
 
-		expect(result.id).toBe("reply-1");
-		expect(result.parentId).toBe("parent-1");
-		expect(result.body).toBe("Odpowiedź!");
-		expect(mockInsert).toHaveBeenCalledWith(comments);
-		const insertedValues = mockValues.mock.calls[0]?.[0];
-		expect(insertedValues).toMatchObject({
-			postId: "post-1",
-			parentId: "parent-1",
-			authorId: "user-1",
-			body: "Odpowiedź!",
-		});
+		expect(reply).toMatchObject({ postId: post.id, parentId: parent.id, body: "Odpowiedź" });
+		expect(await countRepliesByComment(parent.id)).toBe(1);
 	});
 });
 
 describe("listCommentsByPost", () => {
-	function mockSelectChain(mockRows: unknown[]) {
-		const mockOrderBy = vi.fn().mockResolvedValue(mockRows);
-		const mockWhere = vi.fn().mockReturnValue({ orderBy: mockOrderBy });
-		const mockLeftJoin = vi.fn().mockReturnValue({ where: mockWhere });
-		const mockFrom = vi.fn().mockReturnValue({ leftJoin: mockLeftJoin });
-		const mockSelect = vi.fn().mockReturnValue({ from: mockFrom });
-		mockGetDb.mockReturnValue({ select: mockSelect } as never);
-	}
+	it("returns top-level comments oldest first with their authors and empty replies", async () => {
+		const { post } = await seedPost();
+		const ania = await seedUser({ name: "Ania" });
+		const tomek = await seedUser({ name: "Tomek" });
+		await seedComment("c-later", post.id, tomek.id, 10);
+		await seedComment("c-earlier", post.id, ania.id, 1);
 
-	it("returns top-level comments with authors in chronological order", async () => {
-		const older = new Date(now.getTime() - 60_000);
-		mockSelectChain([
-			{
-				comment: mockComment({ id: "c-1", createdAt: older }),
-				author: { id: "user-1", name: "Tomek" },
-			},
-			{
-				comment: mockComment({ id: "c-2", authorId: "user-2", createdAt: now }),
-				author: { id: "user-2", name: "Kasia" },
-			},
-		]);
+		const threads = await listCommentsByPost(post.id);
 
-		const result = await listCommentsByPost("post-1");
-
-		expect(result).toHaveLength(2);
-		expect(result[0]?.id).toBe("c-1");
-		expect(result[0]?.author.name).toBe("Tomek");
-		expect(result[0]?.replies).toEqual([]);
-		expect(result[1]?.id).toBe("c-2");
-		expect(result[1]?.author.name).toBe("Kasia");
-		expect(result[1]?.replies).toEqual([]);
+		expect(ids(threads)).toEqual(["c-earlier", "c-later"]);
+		expect(threads[0]).toMatchObject({
+			id: "c-earlier",
+			author: { id: ania.id, name: "Ania" },
+			replies: [],
+		});
+		expect(threads[1]).toMatchObject({ author: { id: tomek.id, name: "Tomek" } });
 	});
 
-	it("groups replies under their parent comment in chronological order", async () => {
-		const oldest = new Date(now.getTime() - 120_000);
-		const older = new Date(now.getTime() - 60_000);
-		mockSelectChain([
-			{
-				comment: mockComment({ id: "c-1", createdAt: oldest }),
-				author: { id: "u1", name: "Tomek" },
-			},
-			{
-				comment: mockComment({ id: "r-1", parentId: "c-1", createdAt: older }),
-				author: { id: "u2", name: "Kasia" },
-			},
-			{
-				comment: mockComment({ id: "r-2", parentId: "c-1", createdAt: now }),
-				author: { id: "u3", name: "Ania" },
-			},
-			{ comment: mockComment({ id: "c-2", createdAt: now }), author: { id: "u4", name: "Paweł" } },
-		]);
+	it("nests replies under their parent in chronological order without changing the top-level order", async () => {
+		const { post } = await seedPost();
+		const ania = await seedUser({ name: "Ania" });
+		const tomek = await seedUser({ name: "Tomek" });
+		await seedComment("c-1", post.id, ania.id, 1);
+		await seedComment("r-2", post.id, tomek.id, 5, { parentId: "c-1" });
+		await seedComment("r-1", post.id, ania.id, 3, { parentId: "c-1" });
+		await seedComment("c-2", post.id, tomek.id, 7);
 
-		const result = await listCommentsByPost("post-1");
+		const threads = await listCommentsByPost(post.id);
 
-		expect(result).toHaveLength(2);
-		expect(result[0]?.id).toBe("c-1");
-		expect(result[0]?.replies).toHaveLength(2);
-		expect(result[0]?.replies[0]?.id).toBe("r-1");
-		expect(result[0]?.replies[1]?.id).toBe("r-2");
-		expect(result[0]?.replies[1]?.author.name).toBe("Ania");
-		expect(result[1]?.id).toBe("c-2");
-		expect(result[1]?.replies).toEqual([]);
+		expect(ids(threads)).toEqual(["c-1", "c-2"]);
+		expect(ids(threads[0]?.replies ?? [])).toEqual(["r-1", "r-2"]);
+		expect(threads[0]?.replies[1]?.author).toEqual({ id: tomek.id, name: "Tomek" });
+		expect(threads[1]?.replies).toEqual([]);
 	});
 
-	it("treats an orphan reply (parent deleted) as top-level", async () => {
-		mockSelectChain([
-			{
-				comment: mockComment({ id: "orphan", parentId: "ghost-parent" }),
-				author: { id: "u1", name: "Tomek" },
-			},
-		]);
+	it("hides soft-deleted comments together with their replies", async () => {
+		const { post } = await seedPost();
+		const author = await seedUser();
+		const deleted = await seedComment("c-deleted", post.id, author.id, 1);
+		await seedComment("r-hidden", post.id, author.id, 2, { parentId: "c-deleted" });
+		await seedComment("c-live", post.id, author.id, 3);
+		await softDeleteComment(deleted.id);
 
-		const result = await listCommentsByPost("post-1");
+		const threads = await listCommentsByPost(post.id);
 
-		expect(result).toHaveLength(1);
-		expect(result[0]?.id).toBe("orphan");
-		expect(result[0]?.replies).toEqual([]);
+		expect(ids(threads)).toEqual(["c-live"]);
 	});
 
-	it("returns empty array when no comments exist", async () => {
-		mockSelectChain([]);
+	it("shows a reply whose parent is soft-deleted as a top-level comment", async () => {
+		const { post } = await seedPost();
+		const author = await seedUser();
+		await seedComment("c-parent", post.id, author.id, 1, { deletedAt: at(9) });
+		await seedComment("r-orphan", post.id, author.id, 5, { parentId: "c-parent" });
 
-		const result = await listCommentsByPost("post-1");
+		const threads = await listCommentsByPost(post.id);
 
-		expect(result).toEqual([]);
+		expect(threads).toHaveLength(1);
+		expect(threads[0]).toMatchObject({ id: "r-orphan", parentId: "c-parent", replies: [] });
+	});
+
+	it("keeps other posts' comments out and returns an empty array for a post without comments", async () => {
+		const { post } = await seedPost();
+		const { post: other } = await seedPost();
+		const author = await seedUser();
+		await seedComment("c-other", other.id, author.id, 1);
+
+		expect(await listCommentsByPost(post.id)).toEqual([]);
+		expect(await listCommentsByPost("p-none")).toEqual([]);
+		expect(ids(await listCommentsByPost(other.id))).toEqual(["c-other"]);
+	});
+
+	it("gives a comment whose author row is missing an empty author", async () => {
+		const { post } = await seedPost();
+		await seedComment("c-ghost", post.id, "u-ghost", 1);
+
+		const threads = await listCommentsByPost(post.id);
+
+		expect(threads[0]?.author).toEqual({ id: "", name: "" });
 	});
 });
 
 describe("getCommentById", () => {
-	function mockSelectChain(mockRows: unknown[]) {
-		const mockWhere = vi.fn().mockResolvedValue(mockRows);
-		const mockFrom = vi.fn().mockReturnValue({ where: mockWhere });
-		const mockSelect = vi.fn().mockReturnValue({ from: mockFrom });
-		mockGetDb.mockReturnValue({ select: mockSelect } as never);
-	}
+	it("returns null for a soft-deleted or an unknown comment", async () => {
+		const { post, authorId } = await seedPost();
+		const deleted = await seedComment("c-deleted", post.id, authorId, 1, { deletedAt: at(2) });
 
-	it("returns comment for valid id", async () => {
-		mockSelectChain([mockComment()]);
-
-		const result = await getCommentById("comment-1");
-
-		expect(result).not.toBeNull();
-		expect(result?.id).toBe("comment-1");
-		expect(result?.body).toBe("Fajne zdjęcie!");
-	});
-
-	it("returns null for non-existent comment", async () => {
-		mockSelectChain([]);
-
-		const result = await getCommentById("non-existent");
-
-		expect(result).toBeNull();
+		expect(await getCommentById(deleted.id)).toBeNull();
+		expect(await getCommentById("c-none")).toBeNull();
 	});
 });
 
 describe("updateCommentBody", () => {
-	function mockUpdateChain(returnedRows: unknown[]) {
-		const mockReturning = vi.fn().mockResolvedValue(returnedRows);
-		const mockWhere = vi.fn().mockReturnValue({ returning: mockReturning });
-		const mockSet = vi.fn().mockReturnValue({ where: mockWhere });
-		const mockUpdate = vi.fn().mockReturnValue({ set: mockSet });
-		mockGetDb.mockReturnValue({ update: mockUpdate } as never);
-	}
+	it("stores the new body, bumps updatedAt and returns the comment", async () => {
+		const { post, authorId } = await seedPost();
+		await seedComment("c-1", post.id, authorId, 1);
+		const before = Date.now();
 
-	it("updates body and returns the updated comment", async () => {
-		mockUpdateChain([mockComment({ body: "Zmieniony komentarz" })]);
+		const updated = await updateCommentBody("c-1", "Zmieniony komentarz");
 
-		const result = await updateCommentBody("comment-1", "Zmieniony komentarz");
-
-		expect(result).not.toBeNull();
-		expect(result?.body).toBe("Zmieniony komentarz");
+		expect(updated).toMatchObject({
+			id: "c-1",
+			body: "Zmieniony komentarz",
+			createdAt: at(1),
+			updatedAt: expect.any(Date),
+		});
+		expect(updated?.updatedAt.getTime() ?? 0).toBeGreaterThanOrEqual(before);
 	});
 
-	it("returns null when comment does not exist", async () => {
-		mockUpdateChain([]);
+	it("returns null for a soft-deleted or an unknown comment", async () => {
+		const { post, authorId } = await seedPost();
+		await seedComment("c-deleted", post.id, authorId, 1, { deletedAt: at(2) });
 
-		const result = await updateCommentBody("non-existent", "Coś");
-
-		expect(result).toBeNull();
+		expect(await updateCommentBody("c-deleted", "Coś")).toBeNull();
+		expect(await updateCommentBody("c-none", "Coś")).toBeNull();
 	});
 });
 
 describe("softDeleteComment", () => {
-	function mockUpdateChain(returnedRows: unknown[]) {
-		const mockReturning = vi.fn().mockResolvedValue(returnedRows);
-		const mockWhere = vi.fn().mockReturnValue({ returning: mockReturning });
-		const mockSet = vi.fn().mockReturnValue({ where: mockWhere });
-		const mockUpdate = vi.fn().mockReturnValue({ set: mockSet });
-		mockGetDb.mockReturnValue({ update: mockUpdate } as never);
-	}
+	it("stamps the comment and its live replies with one deletedAt and returns the comment", async () => {
+		const { post, authorId } = await seedPost();
+		const parent = await seedComment("c-1", post.id, authorId, 1);
+		await seedComment("r-1", post.id, authorId, 2, { parentId: "c-1" });
+		await seedComment("r-already", post.id, authorId, 3, { parentId: "c-1", deletedAt: at(4) });
 
-	it("sets deletedAt and returns the deleted comment", async () => {
-		mockUpdateChain([mockComment({ deletedAt: now })]);
+		const deleted = await softDeleteComment(parent.id);
 
-		const result = await softDeleteComment("comment-1");
-
-		expect(result).not.toBeNull();
-		expect(result?.deletedAt).toBeTruthy();
+		expect(deleted?.deletedAt).toBeInstanceOf(Date);
+		const rows = await testDb().select().from(comments).where(eq(comments.parentId, "c-1"));
+		const deletedAtById = new Map(rows.map((row) => [row.id, row.deletedAt?.toISOString()]));
+		expect(deletedAtById.get("r-1")).toBe(deleted?.deletedAt?.toISOString());
+		expect(deletedAtById.get("r-already")).toBe(at(4).toISOString());
 	});
 
-	it("returns null when comment does not exist", async () => {
-		mockUpdateChain([]);
+	it("leaves the replies of other comments alone", async () => {
+		const { post, authorId } = await seedPost();
+		await seedComment("c-1", post.id, authorId, 1);
+		await seedComment("c-2", post.id, authorId, 1);
+		const foreign = await seedComment("r-2", post.id, authorId, 2, { parentId: "c-2" });
 
-		const result = await softDeleteComment("non-existent");
+		await softDeleteComment("c-1");
 
-		expect(result).toBeNull();
+		expect(await getCommentById(foreign.id)).toEqual(foreign);
 	});
 
-	it("cascades: soft-deletes the comment and its replies", async () => {
-		const replyWhere = vi.fn().mockResolvedValue(undefined);
-		const replySet = vi.fn().mockReturnValue({ where: replyWhere });
-		const mockReturning = vi.fn().mockResolvedValue([mockComment({ deletedAt: now })]);
-		const parentWhere = vi.fn().mockReturnValue({ returning: mockReturning });
-		const parentSet = vi.fn().mockReturnValue({ where: parentWhere });
-		const mockUpdate = vi
-			.fn()
-			.mockReturnValueOnce({ set: replySet })
-			.mockReturnValueOnce({ set: parentSet });
-		mockGetDb.mockReturnValue({ update: mockUpdate } as never);
+	it("returns null when the comment is already deleted or unknown", async () => {
+		const { post, authorId } = await seedPost();
+		const deleted = await seedComment("c-1", post.id, authorId, 1, { deletedAt: at(2) });
 
-		const result = await softDeleteComment("comment-1");
-
-		expect(result?.deletedAt).toBeTruthy();
-		expect(mockUpdate).toHaveBeenCalledTimes(2);
-		expect(replyWhere).toHaveBeenCalled();
+		expect(await softDeleteComment(deleted.id)).toBeNull();
+		expect(await softDeleteComment("c-none")).toBeNull();
 	});
 });
 
 describe("countRepliesByComment", () => {
-	function mockCountChain(rows: unknown[]) {
-		const mockWhere = vi.fn().mockResolvedValue(rows);
-		const mockFrom = vi.fn().mockReturnValue({ where: mockWhere });
-		const mockSelect = vi.fn().mockReturnValue({ from: mockFrom });
-		mockGetDb.mockReturnValue({ select: mockSelect } as never);
-	}
+	it("counts only the live replies of that comment", async () => {
+		const { post, authorId } = await seedPost();
+		await seedComment("c-1", post.id, authorId, 1);
+		await seedComment("r-1", post.id, authorId, 2, { parentId: "c-1" });
+		await seedComment("r-2", post.id, authorId, 3, { parentId: "c-1", deletedAt: at(4) });
+		await seedComment("c-2", post.id, authorId, 5);
 
-	it("returns the number of replies for a given parent", async () => {
-		mockCountChain([{ count: 3 }]);
-
-		const result = await countRepliesByComment("parent-1");
-
-		expect(result).toBe(3);
-	});
-
-	it("returns 0 when no replies exist", async () => {
-		mockCountChain([{ count: 0 }]);
-
-		const result = await countRepliesByComment("parent-1");
-
-		expect(result).toBe(0);
-	});
-
-	it("returns 0 when the count row is missing", async () => {
-		mockCountChain([]);
-
-		const result = await countRepliesByComment("parent-1");
-
-		expect(result).toBe(0);
+		expect(await countRepliesByComment("c-1")).toBe(1);
+		expect(await countRepliesByComment("c-2")).toBe(0);
+		expect(await countRepliesByComment("c-none")).toBe(0);
 	});
 });
 
 describe("countCommentsByPosts", () => {
-	it("returns counts keyed by postId", async () => {
-		const mockGroupBy = vi.fn().mockResolvedValue([
-			{ postId: "post-1", count: 3 },
-			{ postId: "post-2", count: 1 },
-		]);
-		const mockWhere = vi.fn().mockReturnValue({ groupBy: mockGroupBy });
-		const mockFrom = vi.fn().mockReturnValue({ where: mockWhere });
-		const mockSelect = vi.fn().mockReturnValue({ from: mockFrom });
-		mockGetDb.mockReturnValue({ select: mockSelect } as never);
+	it("counts comments and replies per post, skipping deleted ones", async () => {
+		const { post } = await seedPost();
+		const { post: empty } = await seedPost();
+		const { post: silent } = await seedPost();
+		const authorId = (await seedUser()).id;
+		await seedComment("p-a", post.id, authorId, 1);
+		await seedComment("p-a-r", post.id, authorId, 2, { parentId: "p-a" });
+		await seedComment("p-a-x", post.id, authorId, 3, { deletedAt: at(4) });
+		await seedComment("silent", silent.id, authorId, 5);
 
-		const result = await countCommentsByPosts(["post-1", "post-2"]);
+		const counts = await countCommentsByPosts([post.id, empty.id, silent.id]);
 
-		expect(result.get("post-1")).toBe(3);
-		expect(result.get("post-2")).toBe(1);
+		expect(Object.fromEntries(counts)).toEqual({ [post.id]: 2, [silent.id]: 1 });
 	});
 
-	it("returns empty map for empty input", async () => {
-		const result = await countCommentsByPosts([]);
-
-		expect(result.size).toBe(0);
-	});
-
-	it("returns empty map when no comments exist for given posts", async () => {
-		const mockGroupBy = vi.fn().mockResolvedValue([]);
-		const mockWhere = vi.fn().mockReturnValue({ groupBy: mockGroupBy });
-		const mockFrom = vi.fn().mockReturnValue({ where: mockWhere });
-		const mockSelect = vi.fn().mockReturnValue({ from: mockFrom });
-		mockGetDb.mockReturnValue({ select: mockSelect } as never);
-
-		const result = await countCommentsByPosts(["post-99"]);
-
-		expect(result.size).toBe(0);
+	it("returns an empty map for an empty list of posts", async () => {
+		expect((await countCommentsByPosts([])).size).toBe(0);
 	});
 });
 
 describe("canAddReply", () => {
-	it("allows reply when current reply count is below the max", () => {
+	it("allows replies below the limit of 5 and refuses at or above it", () => {
 		expect(canAddReply(0)).toBe(true);
 		expect(canAddReply(4)).toBe(true);
-	});
-
-	it("forbids reply when the max (5) is reached or exceeded", () => {
 		expect(canAddReply(5)).toBe(false);
 		expect(canAddReply(6)).toBe(false);
 	});

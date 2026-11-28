@@ -64,7 +64,6 @@ function LightboxTopControls({
 		<div className="fixed right-2 top-2 flex gap-2 p-2 sm:right-4 sm:top-4">
 			{showAddToAlbum && (
 				<AddToAlbumButton
-					kind="post_photo"
 					itemRef={image.cfImageId ?? ""}
 					ariaLabel="Dodaj zdjęcie do albumu"
 					className="flex items-center gap-2 rounded-full bg-white/10 px-4 py-3 text-white backdrop-blur-sm transition-colors hover:bg-white/20 sm:px-3 sm:py-2"

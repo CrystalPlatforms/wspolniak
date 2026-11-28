@@ -3,49 +3,18 @@
 import { IconCheck, IconCopy } from "@tabler/icons-react";
 import { useForm } from "@tanstack/react-form";
 import { useMutation } from "@tanstack/react-query";
-import { useState } from "react";
+import { setupInstance } from "@/api/setup";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader } from "@/components/ui/loader";
-
-interface SetupResponse {
-	magicLink: string;
-}
-
-class SetupAlreadyCompletedError extends Error {
-	constructor() {
-		super("Instancja już skonfigurowana");
-		this.name = "SetupAlreadyCompletedError";
-	}
-}
-
-async function submitSetup(data: {
-	familyName: string;
-	adminName: string;
-}): Promise<SetupResponse> {
-	const res = await fetch("/api/setup", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(data),
-	});
-
-	if (res.status === 404) {
-		throw new SetupAlreadyCompletedError();
-	}
-
-	if (!res.ok) {
-		throw new Error("Nie udało się skonfigurować instancji");
-	}
-
-	return res.json() as Promise<SetupResponse>;
-}
+import { useCopied } from "@/lib/use-copied";
 
 export function SetupPage() {
-	const [copied, setCopied] = useState(false);
+	const { copied, copy } = useCopied();
 	const mutation = useMutation({
-		mutationFn: submitSetup,
+		mutationFn: setupInstance,
 	});
 
 	const form = useForm({
@@ -68,15 +37,7 @@ export function SetupPage() {
 						<code className="flex-1 break-all text-sm text-foreground">
 							{mutation.data.magicLink}
 						</code>
-						<Button
-							variant="ghost"
-							size="icon"
-							onClick={() => {
-								navigator.clipboard.writeText(mutation.data.magicLink);
-								setCopied(true);
-								setTimeout(() => setCopied(false), 2000);
-							}}
-						>
+						<Button variant="ghost" size="icon" onClick={() => copy(mutation.data.magicLink)}>
 							{copied ? (
 								<IconCheck className="h-4 w-4" aria-hidden="true" />
 							) : (

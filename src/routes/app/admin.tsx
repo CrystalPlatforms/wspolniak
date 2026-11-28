@@ -9,32 +9,32 @@ import {
 	IconRoute,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, redirect, useSearch } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState } from "react";
-import { MaintenanceDialog } from "@/components/admin/maintenance-dialog";
+import {
+	adminKeys,
+	createMember,
+	deleteMember,
+	disconnectYoutube,
+	fetchMaintenanceConfig,
+	fetchMembers,
+	fetchYoutubeConnection,
+	regenerateMemberLink,
+	renameMember,
+	updateMaintenance,
+} from "@/api/admin";
+import { postKeys } from "@/api/posts";
+import { MaintenanceSection } from "@/components/admin/maintenance-section";
 import { MemberRow } from "@/components/admin/member-row";
 import { ShareCodeDialog } from "@/components/admin/share-code-dialog";
-import {
-	YoutubeConnection,
-	type YoutubeConnectionStatus,
-} from "@/components/admin/youtube-connection";
-import { feedQueryKey } from "@/components/app/feed-query";
+import { YoutubeConnection } from "@/components/admin/youtube-connection";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Loader } from "@/components/ui/loader";
-
-interface Member {
-	id: string;
-	name: string;
-	role: string;
-	createdAt: string;
-}
-
-interface CreateMemberResponse {
-	data: { user: Member; magicLink: string };
-}
+import { DEFAULT_MAINTENANCE_CONFIG } from "@/db/instance/defaults";
+import { useCopied } from "@/lib/use-copied";
 
 export const Route = createFileRoute("/app/admin")({
 	beforeLoad: ({ context }) => {
@@ -42,156 +42,86 @@ export const Route = createFileRoute("/app/admin")({
 			throw redirect({ to: "/app" });
 		}
 	},
+	// Powrót z OAuth YouTube (video.ts) przekazuje wynik w ?youtube=connected|error.
+	validateSearch: (search: Record<string, unknown>): { youtube?: "connected" | "error" } => ({
+		youtube:
+			search.youtube === "connected" || search.youtube === "error" ? search.youtube : undefined,
+	}),
 	component: AdminPage,
 });
 
 function AdminPage() {
 	const queryClient = useQueryClient();
 	const [newName, setNewName] = useState("");
-	const [copiedLink, setCopiedLink] = useState<string | null>(null);
+	const { copied, copy } = useCopied();
 	const [lastMagicLink, setLastMagicLink] = useState<{ name: string; link: string } | null>(null);
 	const [addDialogOpen, setAddDialogOpen] = useState(false);
 	const [maintenanceDialogOpen, setMaintenanceDialogOpen] = useState(false);
-	// #166: dialog kodu dostępu /share (kod + QR per członek).
+	// #166: dialog kodu dostępu /share.
 	const [shareCodeDialogOpen, setShareCodeDialogOpen] = useState(false);
 
 	const membersQuery = useQuery({
-		queryKey: ["admin", "members"],
-		queryFn: async (): Promise<Member[]> => {
-			const res = await fetch("/api/admin/members");
-			if (!res.ok) throw new Error("Nie udało się pobrać członków");
-			const json = (await res.json()) as { data: Member[] };
-			return json.data;
-		},
+		queryKey: adminKeys.members,
+		queryFn: fetchMembers,
 	});
 
 	const createMutation = useMutation({
-		mutationFn: async (name: string): Promise<CreateMemberResponse> => {
-			const res = await fetch("/api/admin/members", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ name }),
-			});
-			if (!res.ok) {
-				const err = (await res.json()) as { error: string };
-				throw new Error(err.error);
-			}
-			return res.json() as Promise<CreateMemberResponse>;
-		},
+		mutationFn: createMember,
 		onSuccess: async (data) => {
-			setLastMagicLink({ name: data.data.user.name, link: data.data.magicLink });
+			setLastMagicLink({ name: data.user.name, link: data.magicLink });
 			setNewName("");
 			setAddDialogOpen(false);
-			await queryClient.invalidateQueries({ queryKey: ["admin", "members"] });
+			await queryClient.invalidateQueries({ queryKey: adminKeys.members });
 		},
 	});
 
 	const deleteMutation = useMutation({
-		mutationFn: async (id: string) => {
-			const res = await fetch(`/api/admin/members/${id}`, { method: "DELETE" });
-			if (!res.ok) throw new Error("Nie udało się usunąć członka");
-		},
+		mutationFn: deleteMember,
 		onSuccess: async () => {
-			await queryClient.invalidateQueries({ queryKey: ["admin", "members"] });
+			await queryClient.invalidateQueries({ queryKey: adminKeys.members });
 		},
 	});
 
 	const regenerateMutation = useMutation({
 		mutationFn: async ({ id, name }: { id: string; name: string }) => {
-			const res = await fetch(`/api/admin/members/${id}/regenerate`, { method: "POST" });
-			if (!res.ok) throw new Error("Nie udało się wygenerować nowego linku");
-			const json = (await res.json()) as { data: { magicLink: string } };
-			return { name, link: json.data.magicLink };
+			const link = await regenerateMemberLink(id);
+			return { name, link };
 		},
-		// Link pokazuje dialog „Info" danego członka — banner nie jest już potrzebny
-		// (przebudowa 2026-09-01: opcje usera przeniesione z listy do dialogu).
 	});
 
 	const renameMutation = useMutation({
-		mutationFn: async ({ id, name }: { id: string; name: string }) => {
-			const res = await fetch(`/api/admin/members/${id}`, {
-				method: "PATCH",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ name }),
-			});
-			if (!res.ok) {
-				const err = (await res.json()) as { error: string };
-				throw new Error(err.error);
-			}
-		},
+		mutationFn: ({ id, name }: { id: string; name: string }) => renameMember(id, name),
 		onSuccess: async () => {
-			await queryClient.invalidateQueries({ queryKey: ["admin", "members"] });
-			await queryClient.invalidateQueries({ queryKey: feedQueryKey });
+			await queryClient.invalidateQueries({ queryKey: adminKeys.members });
+			await queryClient.invalidateQueries({ queryKey: postKeys.feed() });
 		},
 	});
 
 	const maintenanceQuery = useQuery({
-		queryKey: ["admin", "maintenance"],
-		queryFn: async () => {
-			const res = await fetch("/api/admin/maintenance");
-			if (!res.ok) throw new Error("Nie udało się pobrać konfiguracji trybu awaryjnego");
-			const json = (await res.json()) as {
-				data: { enabled: boolean; message: string; subtitle: string; icon: string };
-			};
-			return json.data;
-		},
+		queryKey: adminKeys.maintenance,
+		queryFn: fetchMaintenanceConfig,
 	});
 
 	const maintenanceMutation = useMutation({
-		mutationFn: async (input: {
-			enabled?: boolean;
-			message?: string;
-			subtitle?: string;
-			icon?: string;
-		}) => {
-			const res = await fetch("/api/admin/maintenance", {
-				method: "PUT",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(input),
-			});
-			if (!res.ok) {
-				const err = (await res.json()) as { error: string };
-				throw new Error(err.error);
-			}
-		},
+		mutationFn: updateMaintenance,
 		onSuccess: async () => {
-			await queryClient.invalidateQueries({ queryKey: ["admin", "maintenance"] });
+			await queryClient.invalidateQueries({ queryKey: adminKeys.maintenance });
 		},
 	});
 
 	const youtubeConnectionQuery = useQuery({
-		queryKey: ["admin", "youtube-connection"],
-		queryFn: async () => {
-			const res = await fetch("/api/video/connection");
-			if (!res.ok) throw new Error("Nie udało się pobrać statusu YouTube");
-			const json = (await res.json()) as { data: YoutubeConnectionStatus };
-			return json.data;
-		},
+		queryKey: adminKeys.youtubeConnection,
+		queryFn: fetchYoutubeConnection,
 	});
 
 	const youtubeDisconnectMutation = useMutation({
-		mutationFn: async () => {
-			const res = await fetch("/api/video/connection", { method: "DELETE" });
-			if (!res.ok) throw new Error("Nie udało się rozłączyć YouTube");
-		},
+		mutationFn: disconnectYoutube,
 		onSuccess: async () => {
-			await queryClient.invalidateQueries({ queryKey: ["admin", "youtube-connection"] });
+			await queryClient.invalidateQueries({ queryKey: adminKeys.youtubeConnection });
 		},
 	});
 
-	const youtubeSearch = useSearch({ strict: false }) as { youtube?: string };
-	const youtubeFlash =
-		youtubeSearch.youtube === "connected"
-			? "connected"
-			: youtubeSearch.youtube === "error"
-				? "error"
-				: null;
-
-	async function copyToClipboard(text: string) {
-		await navigator.clipboard.writeText(text);
-		setCopiedLink(text);
-		setTimeout(() => setCopiedLink(null), 2000);
-	}
+	const { youtube } = Route.useSearch();
 
 	function handleCreate(e: React.FormEvent) {
 		e.preventDefault();
@@ -243,24 +173,24 @@ function AdminPage() {
 				</div>
 			</div>
 
-			<MaintenanceDialog
-				open={maintenanceDialogOpen}
-				onOpenChange={setMaintenanceDialogOpen}
-				config={
-					maintenanceQuery.data ?? {
-						enabled: false,
-						message: "Wspólniak jest w trakcie naprawy",
-						subtitle: "Wróć za chwilę",
-						icon: "alert-triangle",
-					}
-				}
-				isSaving={maintenanceMutation.isPending}
-				errorMessage={maintenanceMutation.isError ? maintenanceMutation.error.message : undefined}
-				onSave={(input) => {
-					maintenanceMutation.reset();
-					maintenanceMutation.mutate(input);
-				}}
-			/>
+			<Dialog open={maintenanceDialogOpen} onOpenChange={setMaintenanceDialogOpen}>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>Tryb awaryjny</DialogTitle>
+					</DialogHeader>
+					<MaintenanceSection
+						config={maintenanceQuery.data ?? DEFAULT_MAINTENANCE_CONFIG}
+						isSaving={maintenanceMutation.isPending}
+						errorMessage={
+							maintenanceMutation.isError ? maintenanceMutation.error.message : undefined
+						}
+						onSave={(input) => {
+							maintenanceMutation.reset();
+							maintenanceMutation.mutate(input);
+						}}
+					/>
+				</DialogContent>
+			</Dialog>
 
 			<ShareCodeDialog open={shareCodeDialogOpen} onOpenChange={setShareCodeDialogOpen} />
 
@@ -312,8 +242,8 @@ function AdminPage() {
 						<code className="flex-1 overflow-x-auto rounded bg-muted px-2 py-1 text-xs text-foreground">
 							{lastMagicLink.link}
 						</code>
-						<Button size="sm" variant="outline" onClick={() => copyToClipboard(lastMagicLink.link)}>
-							{copiedLink === lastMagicLink.link ? (
+						<Button size="sm" variant="outline" onClick={() => copy(lastMagicLink.link)}>
+							{copied ? (
 								<IconCheck className="h-4 w-4" aria-hidden="true" />
 							) : (
 								<IconCopy className="h-4 w-4" aria-hidden="true" />
@@ -353,7 +283,7 @@ function AdminPage() {
 					connection={youtubeConnectionQuery.data}
 					isDisconnecting={youtubeDisconnectMutation.isPending}
 					onDisconnect={() => youtubeDisconnectMutation.mutate()}
-					flash={youtubeFlash}
+					flash={youtube ?? null}
 				/>
 			</div>
 		</div>

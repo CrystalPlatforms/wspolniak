@@ -9,12 +9,17 @@ export type PinnedPost = InferSelectModel<typeof pinnedPosts>;
 
 export const MAX_PINNED_POSTS = 3;
 
+/** Przypina post; już przypięty zostaje przypięty jeden raz. */
 export async function pinPost(postId: string): Promise<PinnedPost> {
+	const db = getDb();
+	const pinned = await db.select().from(pinnedPosts).where(eq(pinnedPosts.postId, postId)).limit(1);
+	const existing = pinned[0];
+	if (existing) return existing;
+
 	const currentCount = await countPinnedPosts();
 	if (currentCount >= MAX_PINNED_POSTS) {
 		throw new AppError(`Osiągnięto limit przypiętych postów (${MAX_PINNED_POSTS})`, 422);
 	}
-	const db = getDb();
 	const rows = await db.insert(pinnedPosts).values({ id: crypto.randomUUID(), postId }).returning();
 	const row = rows[0];
 	if (!row) throw new Error("pinPost: insert returned no rows");

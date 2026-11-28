@@ -65,11 +65,7 @@ function makeInsertDb(returningQueue: unknown[][]) {
  * Fake select rozróżniający tabele po nazwie: albums → orderBy(...) [lista]
  * lub where(...).limit(1) [szczegół]; album_items → where(...).orderBy(...).
  */
-function makeSelectDb(
-	albumsRows: AlbumRow[],
-	itemRows: ItemRow[],
-	videoRows: Record<string, unknown>[] = [],
-) {
+function makeSelectDb(albumsRows: AlbumRow[], itemRows: ItemRow[]) {
 	const albumsChain = {
 		orderBy: vi.fn().mockResolvedValue(albumsRows),
 		where: vi.fn().mockReturnValue({
@@ -82,21 +78,16 @@ function makeSelectDb(
 			orderBy: vi.fn().mockResolvedValue(itemRows),
 		}),
 	};
-	// listVideosByIds (#172): select().from(videos).where(inArray) -> wiersze.
-	const videosChain = {
-		where: vi.fn().mockResolvedValue(videoRows),
-	};
 	const selectMock = vi.fn();
 	selectMock.mockImplementation(() => ({
 		from: (table: unknown) => {
 			const name = getTableName(table as never);
 			if (name === "albums") return albumsChain;
-			if (name === "videos") return videosChain;
 			return itemsChain;
 		},
 	}));
 	mockGetDb.mockReturnValue({ select: selectMock } as never);
-	return { albumsChain, videosChain, selectMock };
+	return { albumsChain, selectMock };
 }
 
 /**
@@ -187,7 +178,6 @@ describe("listAlbums", () => {
 				title: "Nowszy",
 				creatorId: "u1",
 				photoCount: 2,
-				videoCount: 0,
 				coverImageId: "cf-1",
 			},
 			{
@@ -195,9 +185,29 @@ describe("listAlbums", () => {
 				title: "Starszy",
 				creatorId: "u1",
 				photoCount: 1,
-				videoCount: 0,
 				coverImageId: "cf-3",
 			},
+		]);
+	});
+
+	it("resolves a manual cover to the chosen item and falls back when that item is gone", async () => {
+		const albumsRows = [
+			albumRow({ id: "album-cover", title: "Z okładką", coverItemId: "item-cf-2" }),
+			albumRow({ id: "album-ghost", title: "Zniknięta okładka", coverItemId: "item-gone" }),
+		];
+		const items = [
+			itemRow("cf-1", 0, "album-cover"),
+			itemRow("cf-2", 1, "album-cover"),
+			itemRow("cf-9", 0, "album-ghost"),
+		];
+		makeSelectDb(albumsRows, items);
+		const { listAlbums } = await import("./queries");
+
+		const tiles = await listAlbums();
+
+		expect(tiles.map((t) => [t.id, t.coverImageId])).toEqual([
+			["album-cover", "cf-2"],
+			["album-ghost", "cf-9"],
 		]);
 	});
 
@@ -239,13 +249,10 @@ describe("getAlbumById", () => {
 	});
 });
 
-// Założenia kontraktu (#171/#172):
+// Założenia kontraktu (#171):
 // - addAlbumItems: insert z onConflictDoNothing — duplikat (album, kind, ref)
 //   jest CICHYM no-opem; kolejność jak w createAlbum (created_at = baza + i ms).
 // - listAddableAlbums: członek dostaje filtr creator_id, admin widzi wszystkie.
-// - listAlbums: liczniki per kind; okładka pomija wideo (okładki = zdjęcia).
-// - getAlbumById: elementy wideo wzbogacone o {id, title, thumbnailUrl};
-//   zdjęcia dostają video: null; wideo bez rekordu (usunięte) też null.
 describe("addAlbumItems", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -284,8 +291,8 @@ describe("addAlbumItems", () => {
 
 		const added = await addAlbumItems({
 			albumId: "album-1",
-			kind: "video",
-			refs: ["cf-1", "yt-dup"],
+			kind: "own_image",
+			refs: ["cf-1", "cf-dup"],
 		});
 
 		expect(onConflictDoNothing).toHaveBeenCalledTimes(1);
@@ -325,58 +332,9 @@ describe("listAddableAlbums", () => {
 	});
 });
 
-describe("listAlbums — liczniki per kind (#172)", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("counts photos and videos separately; cover skips videos", async () => {
-		const albumsRows = [albumRow({ id: "album-mix", title: "Miks" })];
-		const videoFirst = { ...itemRow("yt-1", 0, "album-mix"), kind: "video" };
-		const photoSecond = itemRow("cf-1", 1, "album-mix");
-		const photoThird = itemRow("cf-2", 2, "album-mix");
-		// Wideo pierwszy w kolejności dodawania — okładka ma go POMINĄĆ.
-		makeSelectDb(albumsRows, [videoFirst, photoSecond, photoThird]);
-		const { listAlbums } = await import("./queries");
-
-		const tiles = await listAlbums();
-
-		expect(tiles).toEqual([
-			{
-				id: "album-mix",
-				title: "Miks",
-				creatorId: "u1",
-				photoCount: 2,
-				videoCount: 1,
-				coverImageId: "cf-1",
-			},
-		]);
-	});
-});
-
-describe("getAlbumById — Video v2 (#194)", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("returns video: null for every item — the library source is gone (#194)", async () => {
-		const items = [itemRow("cf-1", 0), { ...itemRow("yt-1", 1), kind: "video" }];
-		makeSelectDb([albumRow()], items);
-		const { getAlbumById } = await import("./queries");
-
-		const detail = await getAlbumById("album-1");
-
-		// Video v2: biblioteka zniknęła — wiersze kind=video czyści migracja,
-		// a enrich nie ma źródła. Wszystkie elementy mają video: null (render pomija).
-		for (const item of detail?.items ?? []) {
-			expect(item.video).toBeNull();
-		}
-	});
-});
-
 // Założenia kontraktu (#173): update z .returning() zwraca zaktualizowany wiersz;
 // null = rekordu nie było. deleteAlbum zwraca WYŁĄCZNIE refy own_image
-// (pożyczone post_photo/video nigdy nie trafiają do listy czyszczenia CF).
+// (pożyczone post_photo nigdy nie trafiają do listy czyszczenia CF).
 function makeUpdateDb(returned: unknown[] = []) {
 	const set = vi.fn().mockReturnValue({
 		where: vi.fn().mockReturnValue({
@@ -623,7 +581,7 @@ describe("deleteAlbumItemsByRefs (#174)", () => {
 		mockGetDb.mockReturnValue({ delete: del } as never);
 		const { deleteAlbumItemsByRefs } = await import("./queries");
 
-		const count = await deleteAlbumItemsByRefs({ kind: "video", refs: [] });
+		const count = await deleteAlbumItemsByRefs({ kind: "post_photo", refs: [] });
 
 		expect(count).toBe(0);
 		expect(del).not.toHaveBeenCalled();

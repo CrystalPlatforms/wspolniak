@@ -14,7 +14,6 @@ export {
 	getPostById,
 	listPaginatedPosts,
 	listPostsByIds,
-	listRecentPosts,
 	reorderPostImages,
 	updatePost,
 } from "./queries";

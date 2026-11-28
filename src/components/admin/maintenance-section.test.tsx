@@ -4,7 +4,6 @@
 // overlay nie obsłuży. Wybrana pozycja ma aria-checked=true.
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
 import { MaintenanceSection } from "./maintenance-section";
 
 const initialConfig = {

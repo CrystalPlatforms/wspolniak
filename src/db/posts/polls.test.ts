@@ -1,168 +1,197 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Założenia kontraktu voteOnPostPoll (#241, spisane przed testami):
-// - zmiana głosu = atomowy upsert po UNIQUE(post_id, user_id) — na głosującego
-//   przypada zawsze dokładnie 1 wiersz (onConflictDoUpdate, bez read-before-write);
-// - klik w TĘ SAMĄ opcję jest idempotentny (posty nie mają wycofywania głosu —
-//   decyzja PRD #240, inaczej niż w czacie);
-// - brak posta / usunięty post → 404, post bez ankiety → 400, indeks poza
-//   zakresem opcji → 400;
-// - odpowiedź to wyłącznie {counts, myVoteIndex} — nigdy id/nazwy głosujących.
-// - getPostPollResults agreguje COUNT GROUP BY po stronie serwera; uszkodzony
-//   payload ankiety nie wysypuje batcha.
+// @vitest-environment node
+import { eq } from "drizzle-orm";
+import { seedPost, seedRow, seedUser, setupTestDb, testDb } from "@/test/db";
 import { getPostPollResults, voteOnPostPoll } from "./polls";
 import { postPollVotes } from "./table";
 
-vi.mock("@/db/setup", () => ({
-	getDb: vi.fn(),
-}));
+setupTestDb();
 
-import { getDb } from "@/db/setup";
-
-const mockGetDb = vi.mocked(getDb);
-
-/**
- * Minimalny fluent fake drizzle'a: kolejne wywołania terminalne (limit/groupBy/
- * onConflictDoUpdate/returning) zjadają kolejne wyniki z kolejki `results`.
- */
-function chainDb(results: unknown[]) {
-	const next = () => Promise.resolve(results.shift());
-	const build = () => {
-		const chain: Record<string, unknown> = {};
-		chain.select = vi.fn(() => chain);
-		chain.from = vi.fn(() => chain);
-		chain.where = vi.fn(() => chain);
-		chain.limit = vi.fn(() => next());
-		chain.groupBy = vi.fn(() => next());
-		chain.insert = vi.fn(() => chain);
-		chain.values = vi.fn(() => chain);
-		chain.onConflictDoUpdate = vi.fn(() => next());
-		chain.onConflictDoNothing = vi.fn(() => next());
-		// Kwerendy bez terminala (np. select...where bez groupBy) drizzle realizuje
-		// awaitem buildera — fake robi to samo przez thenable.
-		Object.assign(chain, {
-			// biome-ignore lint/suspicious/noThenProperty: celowa emulacja thenable builderów drizzle
-			then: (onFulfilled: (value: unknown) => unknown) => Promise.resolve(next()).then(onFulfilled),
-		});
-		return chain;
-	};
-	const chain = build();
-	mockGetDb.mockReturnValue(chain as never);
-	return chain;
-}
+vi.mock("@/db/setup", async () => {
+	const { testDb } = await import("@/test/db");
+	return { getDb: () => testDb() };
+});
 
 const POLL = { question: "Dokąd na wakacje?", options: ["Morze", "Góry", "Jezioro"] };
 
+async function votesOf(postId: string) {
+	return testDb()
+		.select()
+		.from(postPollVotes)
+		.where(eq(postPollVotes.postId, postId))
+		.orderBy(postPollVotes.userId);
+}
+
 describe("voteOnPostPoll", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
+	it("records the vote and returns the counts with the caller's choice", async () => {
+		const { post } = await seedPost({ poll: POLL });
+		const ania = await seedUser({ name: "Ania" });
+
+		const result = await voteOnPostPoll(post.id, ania.id, 1);
+
+		expect(result).toEqual({ counts: [0, 1, 0], myVoteIndex: 1 });
+		const votes = await votesOf(post.id);
+		expect(votes).toHaveLength(1);
+		expect(votes[0]).toMatchObject({ postId: post.id, userId: ania.id, optionIndex: 1 });
 	});
 
-	it("oddaje głos: upsert po (post_id, user_id) i liczniki z akcją opcji", async () => {
-		const chain = chainDb([[{ poll: POLL }], [], []]);
+	it("changes an existing vote in place: one row per user, the counts move", async () => {
+		const { post } = await seedPost({ poll: POLL });
+		const ania = await seedUser({ name: "Ania" });
+		await voteOnPostPoll(post.id, ania.id, 0);
 
-		const result = await voteOnPostPoll("post-1", "user-1", 1);
+		const changed = await voteOnPostPoll(post.id, ania.id, 2);
 
-		expect(result).toEqual({ counts: [0, 0, 0], myVoteIndex: 1 });
-		expect(chain.onConflictDoUpdate).toHaveBeenCalledWith(
-			expect.objectContaining({
-				target: [postPollVotes.postId, postPollVotes.userId],
-			}),
-		);
+		expect(changed).toEqual({ counts: [0, 0, 1], myVoteIndex: 2 });
+		expect(await votesOf(post.id)).toHaveLength(1);
 	});
 
-	it("zmiana głosu trafia w ten sam konflikt targetu (atomic upsert, nigdy 2 wiersze)", async () => {
-		const chain = chainDb([[{ poll: POLL }], [], []]);
-		await voteOnPostPoll("post-1", "user-1", 2);
-		// values() dostało świeży UUID + indeks nowej opcji; target = para (post, user).
-		expect(chain.values).toHaveBeenCalledWith(
-			expect.objectContaining({ postId: "post-1", userId: "user-1", optionIndex: 2 }),
-		);
-		expect(chain.onConflictDoUpdate).toHaveBeenCalledTimes(1);
+	it("keeps the vote when the same option is chosen again (no un-vote)", async () => {
+		const { post } = await seedPost({ poll: POLL });
+		const ania = await seedUser({ name: "Ania" });
+		await voteOnPostPoll(post.id, ania.id, 1);
+		const before = await votesOf(post.id);
+
+		const again = await voteOnPostPoll(post.id, ania.id, 1);
+
+		expect(again).toEqual({ counts: [0, 1, 0], myVoteIndex: 1 });
+		expect(await votesOf(post.id)).toEqual(before);
 	});
 
-	it("ponowny klik w tę samą opcję jest idempotentny (bez wycofywania — PRD #240)", async () => {
-		const chain = chainDb([[{ poll: POLL }], [], []]);
-		const result = await voteOnPostPoll("post-1", "user-1", 0);
-		expect(result.myVoteIndex).toBe(0);
-		expect(chain.onConflictDoUpdate).toHaveBeenCalledTimes(1);
+	it("aggregates the votes of several users per option and keeps posts apart", async () => {
+		const { post } = await seedPost({ poll: POLL });
+		const { post: other } = await seedPost({ poll: POLL });
+		const ania = await seedUser({ name: "Ania" });
+		const tomek = await seedUser({ name: "Tomek" });
+		const kasia = await seedUser({ name: "Kasia" });
+		await voteOnPostPoll(post.id, ania.id, 0);
+		await voteOnPostPoll(post.id, tomek.id, 0);
+		await voteOnPostPoll(post.id, kasia.id, 2);
+		await voteOnPostPoll(other.id, ania.id, 1);
+
+		expect((await voteOnPostPoll(post.id, ania.id, 0)).counts).toEqual([2, 0, 1]);
+		expect(await votesOf(other.id)).toHaveLength(1);
 	});
 
-	it("404 gdy post nie istnieje", async () => {
-		const chain = chainDb([[]]);
-		await expect(voteOnPostPoll("ghost", "user-1", 0)).rejects.toMatchObject({
+	it("rejects a vote on a post that does not exist or is soft-deleted (404) and stores nothing", async () => {
+		const deleted = await seedPost({ poll: POLL, deletedAt: new Date() });
+		const ania = await seedUser({ name: "Ania" });
+
+		await expect(voteOnPostPoll("p-none", ania.id, 0)).rejects.toMatchObject({
 			name: "AppError",
 			status: 404,
 			message: "Post nie istnieje",
 		});
-		expect(chain.insert).not.toHaveBeenCalled();
+		await expect(voteOnPostPoll(deleted.post.id, ania.id, 0)).rejects.toMatchObject({
+			status: 404,
+		});
+		expect(await testDb().select().from(postPollVotes)).toEqual([]);
 	});
 
-	it("400 gdy post nie ma ankiety", async () => {
-		chainDb([[{ poll: null }]]);
-		await expect(voteOnPostPoll("post-1", "user-1", 0)).rejects.toMatchObject({
+	it("rejects a vote on a post without a poll (400)", async () => {
+		const { post } = await seedPost();
+		const ania = await seedUser({ name: "Ania" });
+
+		await expect(voteOnPostPoll(post.id, ania.id, 0)).rejects.toMatchObject({
+			name: "AppError",
 			status: 400,
 			message: "Ten post nie ma ankiety",
 		});
 	});
 
-	it("400 gdy indeks poza zakresem opcji", async () => {
-		chainDb([[{ poll: POLL }]]);
-		await expect(voteOnPostPoll("post-1", "user-1", 3)).rejects.toMatchObject({
+	it("rejects an option index outside the poll's options (400) and stores nothing", async () => {
+		const { post } = await seedPost({ poll: POLL });
+		const ania = await seedUser({ name: "Ania" });
+
+		await expect(voteOnPostPoll(post.id, ania.id, 3)).rejects.toMatchObject({
+			name: "AppError",
+			status: 400,
+			message: "Nieprawidłowa opcja głosowania",
+		});
+		expect(await votesOf(post.id)).toEqual([]);
+	});
+
+	it("rejects a corrupted poll payload (400)", async () => {
+		const { post } = await seedPost({ poll: { question: "", options: [] } });
+		const ania = await seedUser({ name: "Ania" });
+
+		await expect(voteOnPostPoll(post.id, ania.id, 0)).rejects.toMatchObject({
+			name: "AppError",
 			status: 400,
 			message: "Nieprawidłowa opcja głosowania",
 		});
 	});
 
-	it("400 gdy payload ankiety jest uszkodzony", async () => {
-		chainDb([[{ poll: { question: "", options: [] } }]]);
-		await expect(voteOnPostPoll("post-1", "user-1", 0)).rejects.toMatchObject({
-			status: 400,
-			message: "Nieprawidłowa opcja głosowania",
-		});
+	it("rejects a negative option index with 400 instead of storing it", async () => {
+		const { post } = await seedPost({ poll: POLL });
+		const ania = await seedUser({ name: "Ania" });
+
+		await expect(voteOnPostPoll(post.id, ania.id, -1)).rejects.toMatchObject({ status: 400 });
+		expect(await votesOf(post.id)).toEqual([]);
 	});
 });
 
 describe("getPostPollResults", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
+	it("aggregates the counts per option for every polled post and marks the viewer's vote", async () => {
+		const first = await seedPost({ poll: POLL });
+		const second = await seedPost({ poll: { question: "Kiedy?", options: ["Rano", "Wieczorem"] } });
+		const ania = await seedUser({ name: "Ania" });
+		const tomek = await seedUser({ name: "Tomek" });
+		await voteOnPostPoll(first.post.id, ania.id, 0);
+		await voteOnPostPoll(first.post.id, tomek.id, 2);
+		await voteOnPostPoll(second.post.id, tomek.id, 1);
 
-	it("agreguje liczniki po opcjach i dokleja głos widza", async () => {
-		const chain = chainDb([
-			// pierwszy select: COUNT GROUP BY (post_id, option_index)
-			[
-				{ postId: "post-1", optionIndex: 0, votes: 2 },
-				{ postId: "post-1", optionIndex: 2, votes: 1 },
-			],
-			// drugi select: głosy widza
-			[{ postId: "post-1", optionIndex: 0 }],
-		]);
-
-		const results = await getPostPollResults([{ postId: "post-1", poll: POLL }], "user-1");
-
-		expect(chain.groupBy).toHaveBeenCalledTimes(1);
-		expect(results.get("post-1")).toEqual({ counts: [2, 0, 1], myVoteIndex: 0 });
-	});
-
-	it("bez widza liczniki są, myVoteIndex null", async () => {
-		chainDb([[{ postId: "post-1", optionIndex: 1, votes: 3 }], []]);
-		const results = await getPostPollResults([{ postId: "post-1", poll: POLL }], null);
-		expect(results.get("post-1")).toEqual({ counts: [0, 3, 0], myVoteIndex: null });
-	});
-
-	it("posty bez ankiety nie trafiają do wyniku (i nie odpytują głosów)", async () => {
-		const chain = chainDb([[], []]);
-		const results = await getPostPollResults([{ postId: "post-1", poll: null }], "user-1");
-		expect(results.size).toBe(0);
-		expect(chain.groupBy).not.toHaveBeenCalled();
-	});
-
-	it("uszkodzony payload ankiety nie wysypuje batcha", async () => {
-		chainDb([[], []]);
 		const results = await getPostPollResults(
-			[{ postId: "post-1", poll: { question: "", options: [] } }],
-			"user-1",
+			[
+				{ postId: first.post.id, poll: first.post.poll },
+				{ postId: second.post.id, poll: second.post.poll },
+			],
+			ania.id,
 		);
+
+		expect(Object.fromEntries(results)).toEqual({
+			[first.post.id]: { counts: [1, 0, 1], myVoteIndex: 0 },
+			[second.post.id]: { counts: [0, 1], myVoteIndex: null },
+		});
+	});
+
+	it("gives null as the viewer's vote without a viewer", async () => {
+		const { post } = await seedPost({ poll: POLL });
+		const ania = await seedUser({ name: "Ania" });
+		await voteOnPostPoll(post.id, ania.id, 1);
+
+		const results = await getPostPollResults([{ postId: post.id, poll: post.poll }], null);
+
+		expect(results.get(post.id)).toEqual({ counts: [0, 1, 0], myVoteIndex: null });
+	});
+
+	it("skips posts without a poll or with a corrupted poll", async () => {
+		const plain = await seedPost();
+		const broken = await seedPost({ poll: { question: "", options: ["a"] } });
+		const ania = await seedUser({ name: "Ania" });
+
+		const results = await getPostPollResults(
+			[
+				{ postId: plain.post.id, poll: null },
+				{ postId: broken.post.id, poll: broken.post.poll },
+			],
+			ania.id,
+		);
+
 		expect(results.size).toBe(0);
+	});
+
+	it("ignores votes outside the option range", async () => {
+		const { post } = await seedPost({ poll: POLL });
+		await seedRow(postPollVotes, { id: "v-high", postId: post.id, userId: "u-a", optionIndex: 7 });
+		await seedRow(postPollVotes, { id: "v-low", postId: post.id, userId: "u-b", optionIndex: -1 });
+
+		const results = await getPostPollResults([{ postId: post.id, poll: post.poll }], null);
+
+		expect(results.get(post.id)).toEqual({ counts: [0, 0, 0], myVoteIndex: null });
+	});
+
+	it("returns an empty map for an empty input", async () => {
+		expect((await getPostPollResults([], "u-1")).size).toBe(0);
 	});
 });

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { addAlbumItems, albumKeys, fetchAddableAlbums } from "@/api/albums";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -13,25 +14,8 @@ import {
 } from "@/components/ui/dialog";
 import { Loader } from "@/components/ui/loader";
 
-interface AddableAlbumDto {
-	id: string;
-	title: string;
-}
-
-interface AddableAlbumsResponse {
-	data: AddableAlbumDto[];
-}
-
-async function fetchAddableAlbums(): Promise<AddableAlbumsResponse> {
-	const res = await fetch("/api/app/albums?addable=1");
-	if (!res.ok) throw new Error("Nie udało się pobrać albumów");
-	return (await res.json()) as AddableAlbumsResponse;
-}
-
 interface AddToAlbumButtonProps {
-	/** Rodzaj elementu: pożyczone zdjęcie z posta albo wideo (#172). */
-	kind: "post_photo" | "video";
-	/** cfImageId (zdjęcie z posta) albo id wiersza wideo (#172). */
+	/** cfImageId zdjęcia z posta — jedyny rodzaj elementu, jaki ten przycisk dokłada. */
 	itemRef: string;
 	ariaLabel: string;
 	className?: string;
@@ -40,15 +24,12 @@ interface AddToAlbumButtonProps {
 }
 
 export function AddToAlbumButton({
-	kind,
 	itemRef,
 	ariaLabel,
 	className,
 	children,
 }: AddToAlbumButtonProps) {
 	const [open, setOpen] = useState(false);
-	// #176 — master switch „Albumy": przy fladze OFF przycisk (i jego dialog)
-	// znika ze wszystkich mount-pointów (lightbox, post-view, wideo).
 
 	return (
 		<>
@@ -64,7 +45,7 @@ export function AddToAlbumButton({
 			>
 				{children}
 			</button>
-			<AddToAlbumDialog open={open} onOpenChange={setOpen} kind={kind} itemRef={itemRef} />
+			<AddToAlbumDialog open={open} onOpenChange={setOpen} itemRef={itemRef} />
 		</>
 	);
 }
@@ -72,7 +53,6 @@ export function AddToAlbumButton({
 interface AddToAlbumDialogProps {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	kind: "post_photo" | "video";
 	itemRef: string;
 }
 
@@ -80,31 +60,24 @@ interface AddToAlbumDialogProps {
  * Dialog „Dodaj do albumu" — deep module: cała logika wyboru albumu, dodawania
  * i empty state'u z skrótem do tworzenia albumu schowana za jednym komponentem.
  */
-function AddToAlbumDialog({ open, onOpenChange, kind, itemRef }: AddToAlbumDialogProps) {
+function AddToAlbumDialog({ open, onOpenChange, itemRef }: AddToAlbumDialogProps) {
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 
 	const { data, isPending, isError } = useQuery({
-		queryKey: ["albums", "addable"],
+		queryKey: albumKeys.addable(),
 		queryFn: fetchAddableAlbums,
 		enabled: open,
 	});
 
 	const addToAlbum = useMutation({
-		mutationFn: async (album: AddableAlbumDto) => {
-			const res = await fetch(`/api/app/albums/${album.id}/items`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ kind, refs: [itemRef] }),
-			});
-			if (!res.ok) throw new Error("Nie udało się dodać do albumu");
-			return album;
-		},
+		mutationFn: (album: { id: string; title: string }) =>
+			addAlbumItems(album.id, { kind: "post_photo", refs: [itemRef] }),
 		onSuccess: () => {
 			// Bez toastu potwierdzającego (revizja usera #173): dialog się zamyka,
 			// element od razu widać w albumie — sukces jest oczywisty.
 			// Prefix ["albums"] łapie listę, detail i „addable" — wszystkie widoki.
-			queryClient.invalidateQueries({ queryKey: ["albums"] });
+			queryClient.invalidateQueries({ queryKey: albumKeys.all });
 			onOpenChange(false);
 		},
 		onError: () => toast.error("Nie udało się dodać do albumu"),
@@ -131,7 +104,6 @@ function AddToAlbumDialog({ open, onOpenChange, kind, itemRef }: AddToAlbumDialo
 						<p className="text-sm text-muted-foreground">
 							Nie masz albumów, musisz najpierw stworzyć.
 						</p>
-						{/* Reviza #187: tworzenie idzie na podstronę /app/new-album. */}
 						<Button
 							onClick={() => {
 								onOpenChange(false);

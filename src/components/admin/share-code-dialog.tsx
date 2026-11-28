@@ -3,12 +3,14 @@
 import { IconCheck, IconCopy, IconDice5, IconPencil, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
+import { adminKeys, fetchShareCode, saveShareCode } from "@/api/admin";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader } from "@/components/ui/loader";
+import { useCopied } from "@/lib/use-copied";
 
 // Rewizja usera (2026-08-24): kody /share wyłącznie cyfrowe, 4–20 znaków;
 // generator losuje 4 cyfry. QR usunięte w całości (razem z zależnością qrcode).
@@ -38,29 +40,15 @@ export function ShareCodeDialog({ open, onOpenChange }: ShareCodeDialogProps) {
 	const [editing, setEditing] = useState(false);
 
 	const codeQuery = useQuery({
-		queryKey: ["admin", "share-code"],
-		queryFn: async () => {
-			const res = await fetch("/api/admin/share-code");
-			const json = (await res.json()) as { data: { code: string | null } };
-			return json.data.code;
-		},
+		queryKey: adminKeys.shareCode,
+		queryFn: fetchShareCode,
 	});
 
 	const saveMutation = useMutation({
-		mutationFn: async (code: string) => {
-			const res = await fetch("/api/admin/share-code", {
-				method: "PUT",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ code }),
-			});
-			if (!res.ok) {
-				const body = (await res.json().catch(() => null)) as { error?: string } | null;
-				throw new Error(body?.error ?? "Nie udało się zapisać kodu");
-			}
-		},
+		mutationFn: saveShareCode,
 		onSuccess: async () => {
 			setEditing(false);
-			await queryClient.invalidateQueries({ queryKey: ["admin", "share-code"] });
+			await queryClient.invalidateQueries({ queryKey: adminKeys.shareCode });
 		},
 	});
 
@@ -166,20 +154,10 @@ function ShareCodeEditor({ isSaving, onSave, onCancel }: ShareCodeEditorProps) {
 }
 
 function CopyCodeButton({ code }: { code: string }) {
-	const [copied, setCopied] = useState(false);
-
-	async function handleCopy() {
-		try {
-			await navigator.clipboard.writeText(code);
-			setCopied(true);
-			window.setTimeout(() => setCopied(false), 2000);
-		} catch {
-			// brak uprawnień do schowka — po prostu nic
-		}
-	}
+	const { copied, copy } = useCopied();
 
 	return (
-		<Button size="sm" variant="outline" aria-label="Kopiuj kod" onClick={handleCopy}>
+		<Button size="sm" variant="outline" aria-label="Kopiuj kod" onClick={() => copy(code)}>
 			{copied ? (
 				<IconCheck className="h-4 w-4" aria-hidden="true" />
 			) : (

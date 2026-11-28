@@ -10,30 +10,25 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 interface AlbumActionsMenuProps {
-	/** Reviza #187: otwiera ekran „Edytuj album"; brak = pozycja ukryta. */
+	/** Otwiera ekran „Edytuj album"; brak = pozycja ukryta. */
 	onEdit?: () => void;
 	/** GET zdjęć do pobrania (ZIP) — null = pozycja ukryta (pusty album). */
 	zipUrl?: string | null;
-	/** GET wideo do pobrania (HTML z linkami YT) — null = pozycja ukryta. */
-	videosUrl?: string | null;
 	/** Klasy pozycjonujące trigger (nagłówek widoku albumu). */
 	triggerClassName?: string;
-	/** Klasa ikony ⋯ — nagłówek albumu powiększa do size-6 (revizja usera). */
+	/** Klasa ikony ⋯ — nagłówek albumu powiększa do size-6 (rewizja usera). */
 	iconClassName?: string;
 	/** Wyrównanie menu — domyślnie "end". */
 	align?: "start" | "end";
 }
 
 /**
- * Menu „⋯" albumu po revizji #187 — „Edytuj album" (zarządzanie: zmiana
- * nazwy, usunięcie — ekran /app/albums/$id/edit) oraz akcje treści:
- * „Pobierz zawartość" (ZIP) i „Pobierz wideo". Trigger zależny od kontekstu:
- * nagłówek widoku albumu.
+ * Menu „⋯" albumu: „Edytuj album" (zarządzanie: zmiana nazwy, usunięcie —
+ * ekran /app/albums/$id/edit) oraz „Pobierz zawartość" (ZIP zdjęć).
  */
 export function AlbumActionsMenu({
 	onEdit,
 	zipUrl,
-	videosUrl,
 	triggerClassName,
 	iconClassName,
 	align = "end",
@@ -57,7 +52,7 @@ export function AlbumActionsMenu({
 						Edytuj album
 					</DropdownMenuItem>
 				)}
-				{onEdit && (zipUrl || videosUrl) && <DropdownMenuSeparator />}
+				{onEdit && zipUrl && <DropdownMenuSeparator />}
 				{zipUrl && (
 					<DropdownMenuItem asChild>
 						<a href={zipUrl} download>
@@ -66,15 +61,7 @@ export function AlbumActionsMenu({
 						</a>
 					</DropdownMenuItem>
 				)}
-				{videosUrl && (
-					<DropdownMenuItem asChild>
-						<a href={videosUrl} download>
-							<IconDownload aria-hidden="true" />
-							Pobierz wideo
-						</a>
-					</DropdownMenuItem>
-				)}
-				{!onEdit && !zipUrl && !videosUrl && (
+				{!onEdit && !zipUrl && (
 					<div className="px-2 py-1.5 text-sm text-muted-foreground">Brak akcji</div>
 				)}
 			</DropdownMenuContent>

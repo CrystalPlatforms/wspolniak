@@ -1,49 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { getTableColumns, getTableName } from "drizzle-orm";
+// @vitest-environment node
+import { seedRow, seedUser, setupTestDb } from "@/test/db";
 import { users } from "./table";
 
-describe("users table", () => {
-	const columns = getTableColumns(users);
+setupTestDb();
 
-	it("is named 'users'", () => {
-		expect(getTableName(users)).toBe("users");
+vi.mock("@/db/setup", async () => {
+	const { testDb } = await import("@/test/db");
+	return { getDb: () => testDb() };
+});
+
+describe("users constraints", () => {
+	it("rejects two users with the same magic link token hash (unique token_hash)", async () => {
+		await seedUser({ tokenHash: "same-hash" });
+
+		await expect(seedUser({ tokenHash: "same-hash" })).rejects.toMatchObject({
+			cause: { code: "23505", constraint: "users_token_hash_unique" },
+		});
 	});
 
-	it("has all expected columns", () => {
-		expect(Object.keys(columns).sort()).toEqual(
-			["id", "name", "role", "tokenHash", "deletedAt", "createdAt", "aiOptIn", "aiBlocked"].sort(),
-		);
-	});
+	it("fills created_at with the current time and the AI flags with false", async () => {
+		const before = Date.now();
 
-	it("id is text primary key", () => {
-		expect(columns.id.dataType).toBe("string");
-		expect(columns.id.primary).toBe(true);
-	});
+		const user = await seedRow(users, { id: "u-1", name: "Tomek", role: "member", tokenHash: "h" });
 
-	it("name is text not null", () => {
-		expect(columns.name.dataType).toBe("string");
-		expect(columns.name.notNull).toBe(true);
-	});
-
-	it("role is text not null", () => {
-		expect(columns.role.dataType).toBe("string");
-		expect(columns.role.notNull).toBe(true);
-	});
-
-	it("token_hash is text not null unique", () => {
-		expect(columns.tokenHash.dataType).toBe("string");
-		expect(columns.tokenHash.notNull).toBe(true);
-		expect(columns.tokenHash.isUnique).toBe(true);
-	});
-
-	it("deleted_at is nullable timestamp", () => {
-		expect(columns.deletedAt.dataType).toBe("date");
-		expect(columns.deletedAt.notNull).toBe(false);
-	});
-
-	it("created_at is timestamp not null with default", () => {
-		expect(columns.createdAt.dataType).toBe("date");
-		expect(columns.createdAt.notNull).toBe(true);
-		expect(columns.createdAt.hasDefault).toBe(true);
+		expect(user.deletedAt).toBeNull();
+		expect(user.aiOptIn).toBe(false);
+		expect(user.aiBlocked).toBe(false);
+		expect(user.createdAt.getTime()).toBeGreaterThanOrEqual(before);
+		expect(user.createdAt.getTime()).toBeLessThanOrEqual(Date.now());
 	});
 });
