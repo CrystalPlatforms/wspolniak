@@ -2,14 +2,11 @@
 import { searchAlbums } from "@/db/albums";
 import { searchComments } from "@/db/comments";
 import { searchPosts } from "@/db/posts";
-import { createHono } from "@/hono/factory";
-import { authMiddleware } from "@/hono/middleware/auth";
+import { createAuthedApi } from "@/hono/factory";
 
 const SEARCH_LIMIT_PER_GROUP = 12;
 
-const searchEndpoint = createHono();
-
-searchEndpoint.use("*", authMiddleware());
+const searchEndpoint = createAuthedApi();
 
 searchEndpoint.get("/", async (c) => {
 	const q = (c.req.query("q") ?? "").trim();

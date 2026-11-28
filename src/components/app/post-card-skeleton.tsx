@@ -5,7 +5,7 @@ import "./post-card-skeleton.css";
 const SKELETON_DESCRIPTION_LINES = 3;
 
 /** Domyślna liczba slotów zdjęć — tyle, ile maksymalnie widoczne w feedzie. */
-export const SKELETON_IMAGE_SLOTS = 2;
+const SKELETON_IMAGE_SLOTS = 2;
 
 /** Liczba szkieletów kart na liście pending — feed i Biblioteka (#147). */
 export const PENDING_SKELETONS = 10;
@@ -42,7 +42,7 @@ export function SkeletonDescription({ lines = SKELETON_DESCRIPTION_LINES }: { li
 }
 
 /** Sloty zdjęć w tej samej siatce co PostCard — stałe proporcje, zero shiftu. */
-export function SkeletonImageSlots({ count = SKELETON_IMAGE_SLOTS }: { count?: number }) {
+function SkeletonImageSlots({ count = SKELETON_IMAGE_SLOTS }: { count?: number }) {
 	return (
 		<div
 			className="grid grid-cols-2 gap-2 sm:grid-cols-3"

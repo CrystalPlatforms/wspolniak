@@ -2,7 +2,7 @@
 import type { PostFileEntry } from "@/db/post-files/schema";
 import type { PostLocationPayload, PostPollData } from "@/db/posts/schema";
 
-export interface FeedImage {
+interface FeedImage {
 	id: string;
 	postId: string;
 	cfImageId: string;
@@ -10,7 +10,7 @@ export interface FeedImage {
 	createdAt: string;
 }
 
-export interface FeedPost {
+interface FeedPost {
 	id: string;
 	authorId: string;
 	description: string | null;

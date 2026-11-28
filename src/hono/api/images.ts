@@ -1,37 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { createHono } from "@/hono/factory";
-import { authMiddleware } from "@/hono/middleware/auth";
-import { createDirectUploadUrl, createDirectUploadUrlBatch, getImageUrl } from "@/images/client";
+
+import { createAuthedApi } from "@/hono/factory";
+import { parseJson } from "@/hono/http";
+import { getImageUrl } from "@/images/client";
+import { cloudflareImagesFromEnv, createDirectUploadUrlBatch } from "@/images/cloudflare";
 import { batchUploadUrlSchema } from "@/images/schema";
 import { contentDispositionAttachment } from "@/lib/content-disposition";
 
-const imagesEndpoint = createHono();
-
-imagesEndpoint.use("*", authMiddleware());
-
-imagesEndpoint.post("/upload-url", async (c) => {
-	const result = await createDirectUploadUrl({
-		accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
-		apiToken: c.env.CLOUDFLARE_IMAGES_API_TOKEN,
-	});
-
-	return c.json({ data: result });
-});
+const imagesEndpoint = createAuthedApi();
 
 // Batch (issue #95): jeden request zwraca N par {cfImageId, uploadURL} zamiast N round-tripów.
 imagesEndpoint.post("/upload-urls", async (c) => {
-	const parsed = batchUploadUrlSchema.safeParse(await c.req.json());
-	if (!parsed.success) {
-		return c.json({ error: "Invalid count" }, 400);
-	}
+	const { count } = await parseJson(c, batchUploadUrlSchema, { error: "Invalid count" });
 
-	const data = await createDirectUploadUrlBatch(
-		{
-			accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
-			apiToken: c.env.CLOUDFLARE_IMAGES_API_TOKEN,
-		},
-		parsed.data.count,
-	);
+	const data = await createDirectUploadUrlBatch(cloudflareImagesFromEnv(c.env), count);
 
 	return c.json({ data });
 });

@@ -32,50 +32,9 @@ export function classifyError(error: Error): NetworkErrorType {
 	return "unknown";
 }
 
-const USER_MESSAGES: Record<NetworkErrorType, string> = {
-	offline: "Brak połączenia z internetem. Sprawdź połączenie i spróbuj ponownie.",
-	timeout: "Serwer nie odpowiada. Spróbuj ponownie za chwilę.",
-	unauthorized: "Brak uprawnień. Zaloguj się ponownie.",
-	server_error: "Wystąpił błąd serwera. Spróbuj ponownie za chwilę.",
-	abort: "Żądanie zostało anulowane.",
-	unknown: "Wystąpił nieoczekiwany błąd. Spróbuj ponownie.",
-	client_error: "",
-};
-
-export function getUserMessage(error: Error): string {
-	const type = classifyError(error);
-	if (type === "client_error") return error.message;
-	return USER_MESSAGES[type];
-}
-
 const RETRYABLE_TYPES = new Set<NetworkErrorType>(["offline", "timeout", "server_error"]);
 
 export function shouldRetry(error: Error, attempt: number): boolean {
 	if (attempt >= MAX_RETRY_ATTEMPTS) return false;
 	return RETRYABLE_TYPES.has(classifyError(error));
-}
-
-export interface RetryOptions {
-	maxAttempts?: number;
-	baseDelay?: number;
-}
-
-export async function withRetry<T>(fn: () => Promise<T>, options?: RetryOptions): Promise<T> {
-	const maxAttempts = options?.maxAttempts ?? MAX_RETRY_ATTEMPTS;
-	const baseDelay = options?.baseDelay ?? 1000;
-
-	let lastError: Error = new Error("No attempts made");
-
-	for (let attempt = 0; attempt < maxAttempts; attempt++) {
-		try {
-			return await fn();
-		} catch (error) {
-			lastError = error instanceof Error ? error : new Error(String(error));
-			if (!shouldRetry(lastError, attempt + 1)) throw lastError;
-			const delay = baseDelay * 2 ** attempt;
-			await new Promise((resolve) => setTimeout(resolve, delay));
-		}
-	}
-
-	throw lastError;
 }

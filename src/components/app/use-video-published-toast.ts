@@ -4,10 +4,10 @@ import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 
 /** Komunikat o przetwarzaniu HD po publikacji posta z wideo (Video v2 #194). */
-export const VIDEO_PUBLISHED_TOAST = "Pełna jakość wideo będzie dostępna za kilka minut";
+const VIDEO_PUBLISHED_TOAST = "Pełna jakość wideo będzie dostępna za kilka minut";
 
 /** Czas wyświetlania toasta (ms) — spina się z paskiem publikacji (7 s). */
-export const VIDEO_PUBLISHED_TOAST_DURATION_MS = 7000;
+const VIDEO_PUBLISHED_TOAST_DURATION_MS = 7000;
 
 /**
  * Wygląd i miejsce toasta (reviza usera): wyskakuje OD GÓRY (nad paskiem
@@ -15,7 +15,7 @@ export const VIDEO_PUBLISHED_TOAST_DURATION_MS = 7000;
  * (primary motywu) — niezależnie od light/dark. Inline `style` celowo wygrywa
  * z klasami globalnego Toastera (popover/bottom-center).
  */
-export const VIDEO_PUBLISHED_TOAST_OPTIONS = {
+const VIDEO_PUBLISHED_TOAST_OPTIONS = {
 	duration: VIDEO_PUBLISHED_TOAST_DURATION_MS,
 	position: "top-center",
 	style: {

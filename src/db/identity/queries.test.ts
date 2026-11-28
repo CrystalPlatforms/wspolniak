@@ -6,9 +6,11 @@ import {
 	listActiveMembers,
 	listMembersForMentions,
 	regenerateMemberToken,
+	resolveSessionUser,
 	softDeleteMember,
 	updateMemberName,
 } from "./queries";
+import { verifySessionCookie } from "./session";
 import { users } from "./table";
 
 vi.mock("@/db/setup", () => ({
@@ -19,12 +21,69 @@ vi.mock("@/db/identity/crypto", () => ({
 	generateToken: vi.fn(),
 }));
 
+vi.mock("./session", () => ({
+	verifySessionCookie: vi.fn(),
+}));
+
 import { generateToken } from "@/db/identity/crypto";
 import { getDb } from "@/db/setup";
 
 const mockGenerateToken = vi.mocked(generateToken);
+const mockVerifySession = vi.mocked(verifySessionCookie);
 
 const mockGetDb = vi.mocked(getDb);
+
+describe("resolveSessionUser", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	const dbUser = {
+		id: "u1",
+		name: "Tomek",
+		role: "admin",
+		tokenHash: "hash",
+		deletedAt: null,
+		createdAt: new Date(),
+	};
+
+	function mockActiveUser(rows: unknown[]) {
+		const where = vi.fn().mockResolvedValue(rows);
+		const from = vi.fn().mockReturnValue({ where });
+		mockGetDb.mockReturnValue({ select: vi.fn().mockReturnValue({ from }) } as never);
+	}
+
+	it("returns id, name and role from the database, not from the cookie", async () => {
+		mockVerifySession.mockResolvedValue({ userId: "u1", name: "Stare imię", role: "member" });
+		mockActiveUser([dbUser]);
+
+		await expect(resolveSessionUser("cookie", "secret")).resolves.toEqual({
+			userId: "u1",
+			name: "Tomek",
+			role: "admin",
+		});
+		expect(mockVerifySession).toHaveBeenCalledWith("cookie", "secret");
+	});
+
+	it("returns null for an invalid cookie without touching the database", async () => {
+		mockVerifySession.mockResolvedValue(null);
+
+		await expect(resolveSessionUser("cookie", "secret")).resolves.toBeNull();
+		expect(mockGetDb).not.toHaveBeenCalled();
+	});
+
+	it("returns null when the account is soft-deleted", async () => {
+		mockVerifySession.mockResolvedValue({ userId: "u1", name: "Tomek", role: "admin" });
+		mockActiveUser([]);
+
+		await expect(resolveSessionUser("cookie", "secret")).resolves.toBeNull();
+	});
+
+	it("returns null without a token", async () => {
+		await expect(resolveSessionUser(undefined, "secret")).resolves.toBeNull();
+		expect(mockVerifySession).not.toHaveBeenCalled();
+	});
+});
 
 describe("createMember", () => {
 	it("creates a user with role 'member' and returns plaintext token", async () => {

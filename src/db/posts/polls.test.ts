@@ -62,9 +62,7 @@ describe("voteOnPostPoll", () => {
 
 		const result = await voteOnPostPoll("post-1", "user-1", 1);
 
-		expect(result.ok).toBe(true);
-		if (!result.ok) return;
-		expect(result.data).toEqual({ counts: [0, 0, 0], myVoteIndex: 1 });
+		expect(result).toEqual({ counts: [0, 0, 0], myVoteIndex: 1 });
 		expect(chain.onConflictDoUpdate).toHaveBeenCalledWith(
 			expect.objectContaining({
 				target: [postPollVotes.postId, postPollVotes.userId],
@@ -85,42 +83,42 @@ describe("voteOnPostPoll", () => {
 	it("ponowny klik w tę samą opcję jest idempotentny (bez wycofywania — PRD #240)", async () => {
 		const chain = chainDb([[{ poll: POLL }], [], []]);
 		const result = await voteOnPostPoll("post-1", "user-1", 0);
-		expect(result.ok).toBe(true);
-		if (!result.ok) return;
-		expect(result.data.myVoteIndex).toBe(0);
+		expect(result.myVoteIndex).toBe(0);
 		expect(chain.onConflictDoUpdate).toHaveBeenCalledTimes(1);
 	});
 
 	it("404 gdy post nie istnieje", async () => {
-		chainDb([[]]);
-		const result = await voteOnPostPoll("ghost", "user-1", 0);
-		expect(result.ok).toBe(false);
-		if (result.ok) return;
-		expect(result.error.status).toBe(404);
+		const chain = chainDb([[]]);
+		await expect(voteOnPostPoll("ghost", "user-1", 0)).rejects.toMatchObject({
+			name: "AppError",
+			status: 404,
+			message: "Post nie istnieje",
+		});
+		expect(chain.insert).not.toHaveBeenCalled();
 	});
 
 	it("400 gdy post nie ma ankiety", async () => {
 		chainDb([[{ poll: null }]]);
-		const result = await voteOnPostPoll("post-1", "user-1", 0);
-		expect(result.ok).toBe(false);
-		if (result.ok) return;
-		expect(result.error.status).toBe(400);
+		await expect(voteOnPostPoll("post-1", "user-1", 0)).rejects.toMatchObject({
+			status: 400,
+			message: "Ten post nie ma ankiety",
+		});
 	});
 
 	it("400 gdy indeks poza zakresem opcji", async () => {
 		chainDb([[{ poll: POLL }]]);
-		const result = await voteOnPostPoll("post-1", "user-1", 3);
-		expect(result.ok).toBe(false);
-		if (result.ok) return;
-		expect(result.error.status).toBe(400);
+		await expect(voteOnPostPoll("post-1", "user-1", 3)).rejects.toMatchObject({
+			status: 400,
+			message: "Nieprawidłowa opcja głosowania",
+		});
 	});
 
 	it("400 gdy payload ankiety jest uszkodzony", async () => {
 		chainDb([[{ poll: { question: "", options: [] } }]]);
-		const result = await voteOnPostPoll("post-1", "user-1", 0);
-		expect(result.ok).toBe(false);
-		if (result.ok) return;
-		expect(result.error.status).toBe(400);
+		await expect(voteOnPostPoll("post-1", "user-1", 0)).rejects.toMatchObject({
+			status: 400,
+			message: "Nieprawidłowa opcja głosowania",
+		});
 	});
 });
 

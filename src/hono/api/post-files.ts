@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { isFileLike, uploadPostFile } from "@/core/post-files";
-import { createHono } from "@/hono/factory";
-import { authMiddleware } from "@/hono/middleware/auth";
+import { createAuthedApi } from "@/hono/factory";
 
-const postFilesEndpoint = createHono();
-
-postFilesEndpoint.use("*", authMiddleware());
+const postFilesEndpoint = createAuthedApi();
 
 /**
  * Upload załącznika posta (#243): multipart POST, DOKŁADNIE jeden plik na
@@ -26,15 +23,8 @@ postFilesEndpoint.post("/", async (c) => {
 	}
 
 	const file = files[0];
-	if (!file) {
-		return c.json({ error: "Nie wybrano pliku" }, 400);
-	}
-
-	const result = await uploadPostFile(c.env.POST_FILES, file);
-	if (!result.ok) {
-		return c.json({ error: result.error.message }, 400);
-	}
-	return c.json({ data: result.data }, 201);
+	const data = await uploadPostFile(c.env.POST_FILES, file);
+	return c.json({ data }, 201);
 });
 
 export default postFilesEndpoint;

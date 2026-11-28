@@ -20,14 +20,12 @@ interface PostDescriptionFieldProps {
 	value: string;
 	onChange: (value: string) => void;
 	onMentionsChange?: (mentions: Mention[]) => void;
-	placeholder?: string;
 }
 
 export function PostDescriptionField({
 	value,
 	onChange,
 	onMentionsChange,
-	placeholder,
 }: PostDescriptionFieldProps) {
 	return (
 		<div className="space-y-2">
@@ -38,12 +36,7 @@ export function PostDescriptionField({
 					</div>
 				}
 			>
-				<WysiwygEditor
-					value={value}
-					onChange={onChange}
-					onMentionsChange={onMentionsChange}
-					placeholder={placeholder}
-				/>
+				<WysiwygEditor value={value} onChange={onChange} onMentionsChange={onMentionsChange} />
 			</Suspense>
 		</div>
 	);

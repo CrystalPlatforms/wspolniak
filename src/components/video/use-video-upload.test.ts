@@ -51,25 +51,29 @@ function makeFetchFn() {
 	return { fetchFn, calls };
 }
 
+const MiB = 1024 * 1024;
+const CHUNK_BYTES = 16 * MiB;
+
 describe("runVideoUpload", () => {
 	it("runs session → chunks → confirm (passthrough), reports per-chunk progress, returns the video", async () => {
 		const { fetchFn, calls } = makeFetchFn();
 		const progress: VideoUploadProgress[] = [];
+		const size = 40 * MiB;
 
 		const result = await runVideoUpload(
-			{ file: mockFile(250, "video/mp4"), title: "Wakacje", description: "Opis" },
+			{ file: mockFile(size, "video/mp4"), title: "Wakacje", description: "Opis" },
 			(p) => progress.push(p),
-			{ fetchFn: fetchFn as unknown as typeof fetch, chunkSize: 100 },
+			{ fetchFn: fetchFn as unknown as typeof fetch },
 		);
 
 		expect(result).toEqual({
 			youtubeVideoId: "yt-1",
 			thumbnailUrl: "https://t/h.jpg",
 		});
-		// 3 chunki → 3 aktualizacje postępu (kolejne bajty skumulowane)
+		// 40 MiB w chunkach po 16 MiB → 3 chunki → 3 aktualizacje postępu (skumulowane bajty).
 		expect(progress).toHaveLength(3);
-		expect(progress[0]).toEqual({ uploadedBytes: 100, totalBytes: 250 });
-		expect(progress[2]).toEqual({ uploadedBytes: 250, totalBytes: 250 });
+		expect(progress[0]).toEqual({ uploadedBytes: CHUNK_BYTES, totalBytes: size });
+		expect(progress[2]).toEqual({ uploadedBytes: size, totalBytes: size });
 		expect(calls.map((c) => c.url)).toEqual([
 			"/api/video/upload-session",
 			"/api/video/upload-chunk",
@@ -90,7 +94,6 @@ describe("runVideoUpload", () => {
 		const { fetchFn } = makeFetchFn();
 		await runVideoUpload({ file: mockFile(100), title: "T", description: null }, () => {}, {
 			fetchFn: fetchFn as unknown as typeof fetch,
-			chunkSize: 100,
 		});
 		const chunkCall = fetchFn.mock.calls.find((c) => c[0] === "/api/video/upload-chunk");
 		const headers = (chunkCall?.[1] as RequestInit).headers as Record<string, string>;
@@ -106,7 +109,6 @@ describe("runVideoUpload", () => {
 		await expect(
 			runVideoUpload({ file: mockFile(10), title: "T", description: null }, () => {}, {
 				fetchFn: fetchFn as unknown as typeof fetch,
-				chunkSize: 100,
 			}),
 		).rejects.toThrow(/limit/);
 	});

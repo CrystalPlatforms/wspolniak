@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { AppError } from "@/core/errors";
+import { magicLinkPath } from "@/db/identity/magic-link";
 import {
 	createMember,
 	listActiveMembers,
@@ -9,32 +8,27 @@ import {
 	softDeleteMember,
 	updateMemberName,
 } from "@/db/identity/queries";
+import { createMemberSchema, updateMemberNameSchema } from "@/db/identity/schema";
 import {
 	getMaintenanceConfig,
 	getShareCode,
 	setShareCode,
 	updateMaintenance,
 } from "@/db/instance/queries";
+import { maintenanceUpdateSchema, shareCodeSchema } from "@/db/instance/schema";
 import { getStatsSummary } from "@/db/stats";
-import { createHono, getOrigin } from "@/hono/factory";
+import { createAuthedApi, getOrigin } from "@/hono/factory";
+import { parseJson } from "@/hono/http";
 import { adminMiddleware } from "@/hono/middleware/admin";
-import { authMiddleware } from "@/hono/middleware/auth";
 
-const adminEndpoint = createHono();
+const adminEndpoint = createAuthedApi();
 
-adminEndpoint.use("*", authMiddleware());
 adminEndpoint.use("*", adminMiddleware());
 
 adminEndpoint.post("/members", async (c) => {
-	const body = await c.req.json<{ name?: string }>();
-	const name = body.name?.trim();
-
-	if (!name) {
-		return c.json({ error: "Name is required" }, 400);
-	}
-
+	const { name } = await parseJson(c, createMemberSchema, { firstIssue: true });
 	const { user, plaintextToken } = await createMember(name);
-	const magicLink = `${getOrigin(c)}/app/u/${plaintextToken}`;
+	const magicLink = `${getOrigin(c)}${magicLinkPath(plaintextToken)}`;
 
 	return c.json(
 		{ data: { user: { id: user.id, name: user.name, role: user.role }, magicLink } },
@@ -56,7 +50,7 @@ adminEndpoint.get("/members", async (c) => {
 adminEndpoint.post("/members/:id/regenerate", async (c) => {
 	const userId = c.req.param("id");
 	const { plaintextToken } = await regenerateMemberToken(userId);
-	const magicLink = `${getOrigin(c)}/app/u/${plaintextToken}`;
+	const magicLink = `${getOrigin(c)}${magicLinkPath(plaintextToken)}`;
 
 	return c.json({ data: { magicLink } });
 });
@@ -68,44 +62,20 @@ adminEndpoint.delete("/members/:id", async (c) => {
 });
 
 adminEndpoint.patch("/members/:id", async (c) => {
-	const userId = c.req.param("id");
-	const body = await c.req.json<{ name?: string }>();
-	const name = body.name?.trim();
+	const { name } = await parseJson(c, updateMemberNameSchema, { firstIssue: true });
 
-	if (!name) {
-		return c.json({ error: "Name is required" }, 400);
-	}
-
-	if (name.length > 30) {
-		return c.json({ error: "Name max 30 characters" }, 400);
-	}
-
-	const updated = await updateMemberName(userId, name);
+	const updated = await updateMemberName(c.req.param("id"), name);
 	return c.json({ data: { id: updated.id, name: updated.name } });
 });
 
-// #166 — kod dostępu /share (dialog admina). Walidacja entropii (8–20 znaków)
-// mieszka w setShareCode; AppError z niej mapujemy tutaj na 400.
 adminEndpoint.get("/share-code", async (c) => {
 	const code = await getShareCode();
 	return c.json({ data: { code } });
 });
 
 adminEndpoint.put("/share-code", async (c) => {
-	const body = await c.req.json<{ code?: string }>();
-	const code = body.code?.trim();
-
-	if (!code) return c.json({ error: "Code is required" }, 400);
-
-	try {
-		await setShareCode(code);
-	} catch (error) {
-		if (error instanceof AppError) {
-			return c.json({ error: error.message }, error.status as ContentfulStatusCode);
-		}
-		throw error;
-	}
-
+	const { code } = await parseJson(c, shareCodeSchema, { firstIssue: true });
+	await setShareCode(code);
 	return c.json({ data: { code } });
 });
 
@@ -115,38 +85,7 @@ adminEndpoint.get("/maintenance", async (c) => {
 });
 
 adminEndpoint.put("/maintenance", async (c) => {
-	const body = await c.req.json<{
-		enabled?: boolean;
-		message?: string;
-		subtitle?: string;
-		icon?: string;
-	}>();
-
-	const message = body.message?.trim();
-	const subtitle = body.subtitle?.trim();
-	const icon = body.icon?.trim();
-
-	if (message !== undefined && message.length > 200) {
-		return c.json({ error: "Message max 200 characters" }, 400);
-	}
-	if (subtitle !== undefined && subtitle.length > 100) {
-		return c.json({ error: "Subtitle max 100 characters" }, 400);
-	}
-	if (icon !== undefined && icon.length > 50) {
-		return c.json({ error: "Icon max 50 characters" }, 400);
-	}
-
-	const update: {
-		enabled?: boolean;
-		message?: string;
-		subtitle?: string;
-		icon?: string;
-	} = {};
-	if (typeof body.enabled === "boolean") update.enabled = body.enabled;
-	if (message) update.message = message;
-	if (subtitle) update.subtitle = subtitle;
-	if (icon) update.icon = icon;
-
+	const update = await parseJson(c, maintenanceUpdateSchema, { firstIssue: true });
 	await updateMaintenance(update);
 	const config = await getMaintenanceConfig();
 	return c.json({ data: config });

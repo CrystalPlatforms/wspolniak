@@ -1,18 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import type { Role } from "./table";
+
 export const SESSION_COOKIE_NAME = "session";
 
-const ONE_YEAR_SECONDS = 365 * 24 * 60 * 60;
+/** Tyle ważny jest podpis w cookie — i tyle samo cookie trwa w przeglądarce. */
+export const SESSION_TTL_SECONDS = 365 * 24 * 60 * 60;
 
 interface SessionUser {
 	id: string;
 	name: string;
-	role: string;
+	role: Role;
 }
 
 export interface SessionPayload {
 	userId: string;
 	name: string;
-	role: string;
+	role: Role;
+}
+
+export function sessionCookieOptions(secure: boolean): {
+	httpOnly: true;
+	secure: boolean;
+	sameSite: "Lax";
+	path: "/";
+	maxAge: number;
+} {
+	return {
+		httpOnly: true,
+		secure,
+		sameSite: "Lax",
+		path: "/",
+		maxAge: SESSION_TTL_SECONDS,
+	};
 }
 
 export async function createSessionCookie(user: SessionUser, secret: string): Promise<string> {
@@ -23,7 +42,7 @@ export async function createSessionCookie(user: SessionUser, secret: string): Pr
 		name: user.name,
 		role: user.role,
 		iat: now,
-		exp: now + ONE_YEAR_SECONDS,
+		exp: now + SESSION_TTL_SECONDS,
 	};
 
 	const encodedHeader = base64UrlEncode(JSON.stringify(header));

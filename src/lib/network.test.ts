@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { describe, expect, it } from "vitest";
-import { classifyError, getUserMessage, type NetworkErrorType, shouldRetry } from "./network";
+import { classifyError, type NetworkErrorType, shouldRetry } from "./network";
 
 describe("classifyError", () => {
 	it("classifies TypeError (fetch failed) as offline", () => {
@@ -75,50 +74,6 @@ describe("classifyError", () => {
 
 	it("classifies unknown errors as unknown", () => {
 		expect(classifyError(new Error("Something went wrong"))).toBe<NetworkErrorType>("unknown");
-	});
-});
-
-describe("getUserMessage", () => {
-	it("returns offline message", () => {
-		const error = new TypeError("Failed to fetch");
-		expect(getUserMessage(error)).toBe(
-			"Brak połączenia z internetem. Sprawdź połączenie i spróbuj ponownie.",
-		);
-	});
-
-	it("returns timeout message", () => {
-		const error = new Error("Timeout");
-		(error as Error & { status?: number }).status = 408;
-		expect(getUserMessage(error)).toBe("Serwer nie odpowiada. Spróbuj ponownie za chwilę.");
-	});
-
-	it("returns unauthorized message", () => {
-		const error = new Error("Unauthorized");
-		(error as Error & { status?: number }).status = 401;
-		expect(getUserMessage(error)).toBe("Brak uprawnień. Zaloguj się ponownie.");
-	});
-
-	it("returns client error with original message", () => {
-		const error = new Error("Nie udało się usunąć posta");
-		(error as Error & { status?: number }).status = 404;
-		expect(getUserMessage(error)).toBe("Nie udało się usunąć posta");
-	});
-
-	it("returns server error message", () => {
-		const error = new Error("Internal server error");
-		(error as Error & { status?: number }).status = 500;
-		expect(getUserMessage(error)).toBe("Wystąpił błąd serwera. Spróbuj ponownie za chwilę.");
-	});
-
-	it("returns abort message", () => {
-		const error = new DOMException("Aborted", "AbortError");
-		expect(getUserMessage(error)).toBe("Żądanie zostało anulowane.");
-	});
-
-	it("returns generic message for unknown errors", () => {
-		expect(getUserMessage(new Error("Something"))).toBe(
-			"Wystąpił nieoczekiwany błąd. Spróbuj ponownie.",
-		);
 	});
 });
 

@@ -15,19 +15,14 @@ import {
 import { createCommentSchema, createReplySchema, updateCommentSchema } from "@/db/comments/schema";
 import { createMentions } from "@/db/mentions/queries";
 import { getPostById } from "@/db/posts/queries";
-import { createHono } from "@/hono/factory";
-import { authMiddleware } from "@/hono/middleware/auth";
+import { createAuthedApi } from "@/hono/factory";
+import { forbidden, orNotFound, parseJson } from "@/hono/http";
 
-const commentsEndpoint = createHono();
-
-commentsEndpoint.use("*", authMiddleware());
+const commentsEndpoint = createAuthedApi();
 
 commentsEndpoint.get("/:postId/comments", async (c) => {
 	const postId = c.req.param("postId");
-	const post = await getPostById(postId);
-	if (!post) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	await orNotFound(getPostById(postId));
 
 	const commentsList = await listCommentsByPost(postId);
 	return c.json({ data: commentsList });
@@ -38,13 +33,10 @@ commentsEndpoint.post("/:postId/comments/:commentId/replies", async (c) => {
 	const postId = c.req.param("postId");
 	const commentId = c.req.param("commentId");
 
-	const post = await getPostById(postId);
-	if (!post) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	await orNotFound(getPostById(postId));
 
-	const parent = await getCommentById(commentId);
-	if (!parent || parent.postId !== postId) {
+	const parent = await orNotFound(getCommentById(commentId));
+	if (parent.postId !== postId) {
 		return c.json({ error: "Not found" }, 404);
 	}
 
@@ -68,20 +60,16 @@ commentsEndpoint.post("/:postId/comments/:commentId/replies", async (c) => {
 		);
 	}
 
-	const body = await c.req.json();
-	const result = createReplySchema.safeParse(body);
-	if (!result.success) {
-		return c.json({ error: "Validation failed", details: result.error.flatten() }, 400);
-	}
+	const data = await parseJson(c, createReplySchema);
 
 	const reply = await createReply({
 		postId,
 		parentId: commentId,
 		authorId: user.userId,
-		body: result.data.body,
+		body: data.body,
 	});
 
-	const mentionUserIds = result.data.mentions.map((m) => m.userId);
+	const mentionUserIds = data.mentions.map((m) => m.userId);
 	if (mentionUserIds.length > 0) {
 		await createMentions({ postId, commentId: reply.id, userIds: mentionUserIds });
 	}
@@ -100,29 +88,22 @@ commentsEndpoint.post("/:postId/comments", async (c) => {
 	const user = c.get("user");
 	const postId = c.req.param("postId");
 
-	const post = await getPostById(postId);
-	if (!post) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const post = await orNotFound(getPostById(postId));
 
-	const body = await c.req.json();
-	const result = createCommentSchema.safeParse(body);
-	if (!result.success) {
-		return c.json({ error: "Validation failed", details: result.error.flatten() }, 400);
-	}
+	const data = await parseJson(c, createCommentSchema);
 
 	const comment = await createComment({
 		postId,
 		authorId: user.userId,
-		body: result.data.body,
+		body: data.body,
 	});
 
-	const mentionUserIds = result.data.mentions.map((m) => m.userId);
+	const mentionUserIds = data.mentions.map((m) => m.userId);
 	if (mentionUserIds.length > 0) {
 		await createMentions({ postId, commentId: comment.id, userIds: mentionUserIds });
 	}
 
-	const snippet = result.data.body.slice(0, 100);
+	const snippet = data.body.slice(0, 100);
 	const pushDeps = buildPushDeps(c.env, postId, "comment");
 	if (pushDeps) {
 		c.executionCtx.waitUntil(
@@ -140,36 +121,25 @@ commentsEndpoint.post("/:postId/comments", async (c) => {
 
 commentsEndpoint.patch("/:postId/comments/:commentId", async (c) => {
 	const user = c.get("user");
-	const body = await c.req.json();
-	const result = updateCommentSchema.safeParse(body);
+	const data = await parseJson(c, updateCommentSchema);
 
-	if (!result.success) {
-		return c.json({ error: "Validation failed", details: result.error.flatten() }, 400);
-	}
-
-	const comment = await getCommentById(c.req.param("commentId"));
-	if (!comment) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const comment = await orNotFound(getCommentById(c.req.param("commentId")));
 
 	if (!canEditComment(user, comment)) {
-		return c.json({ error: "Forbidden" }, 403);
+		throw forbidden();
 	}
 
-	const updated = await updateCommentBody(comment.id, result.data.body);
+	const updated = await updateCommentBody(comment.id, data.body);
 	return c.json({ data: updated });
 });
 
 commentsEndpoint.delete("/:postId/comments/:commentId", async (c) => {
 	const user = c.get("user");
 
-	const comment = await getCommentById(c.req.param("commentId"));
-	if (!comment) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const comment = await orNotFound(getCommentById(c.req.param("commentId")));
 
 	if (!canDeleteComment(user, comment)) {
-		return c.json({ error: "Forbidden" }, 403);
+		throw forbidden();
 	}
 
 	await softDeleteComment(comment.id);

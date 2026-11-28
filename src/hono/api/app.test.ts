@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Hono } from "hono";
 
-vi.mock("@/db/identity/session", () => ({
-	verifySessionCookie: vi.fn(),
-	SESSION_COOKIE_NAME: "session",
-}));
-
 vi.mock("@/db/identity/queries", () => ({
-	findActiveUserById: vi.fn(),
+	resolveSessionUser: vi.fn(),
 	listMembersForMentions: vi.fn(),
 }));
 
@@ -15,13 +10,11 @@ vi.mock("@/db/stats", () => ({
 	getLeaderboard: vi.fn(),
 }));
 
-import { findActiveUserById, listMembersForMentions } from "@/db/identity/queries";
-import { verifySessionCookie } from "@/db/identity/session";
+import { listMembersForMentions } from "@/db/identity/queries";
 import { getLeaderboard } from "@/db/stats";
+import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
 import appEndpoint from "./app";
 
-const mockVerify = vi.mocked(verifySessionCookie);
-const mockFindUser = vi.mocked(findActiveUserById);
 const mockListMembers = vi.mocked(listMembersForMentions);
 const mockGetLeaderboard = vi.mocked(getLeaderboard);
 
@@ -31,62 +24,13 @@ function createApi() {
 	return api;
 }
 
-describe("GET /api/app/me", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("returns user data with valid session", async () => {
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "admin" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "admin",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
-
-		const api = createApi();
-		const res = await api.request(
-			"/api/app/me",
-			{
-				headers: { Cookie: "session=valid-jwt" },
-			},
-			{ SESSION_SECRET: "secret" },
-		);
-
-		expect(res.status).toBe(200);
-		const body = (await res.json()) as { data: { userId: string; name: string; role: string } };
-		expect(body.data).toEqual({ userId: "u1", name: "Tomek", role: "admin" });
-	});
-
-	it("returns 401 without session cookie", async () => {
-		const api = createApi();
-		const res = await api.request("/api/app/me", {}, { SESSION_SECRET: "secret" });
-
-		expect(res.status).toBe(401);
-		const body = (await res.json()) as { error: string };
-		expect(body.error).toBe("Unauthorized");
-	});
-});
+const env = { SESSION_SECRET: "secret" };
+const member = { userId: "u1", name: "Tomek", role: "member" as const };
 
 describe("GET /api/app/users", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser(member);
 	});
 
 	it("returns active members filtered by ?q=", async () => {
@@ -98,8 +42,8 @@ describe("GET /api/app/users", () => {
 		const api = createApi();
 		const res = await api.request(
 			"/api/app/users?q=an",
-			{ headers: { Cookie: "session=valid-jwt" } },
-			{ SESSION_SECRET: "secret" },
+			{ headers: { Cookie: SESSION_COOKIE } },
+			env,
 		);
 
 		expect(res.status).toBe(200);
@@ -112,8 +56,9 @@ describe("GET /api/app/users", () => {
 	});
 
 	it("returns 401 without session cookie", async () => {
+		mockSessionUser(null);
 		const api = createApi();
-		const res = await api.request("/api/app/users", {}, { SESSION_SECRET: "secret" });
+		const res = await api.request("/api/app/users", {}, env);
 
 		expect(res.status).toBe(401);
 	});
@@ -122,17 +67,7 @@ describe("GET /api/app/users", () => {
 describe("GET /api/app/stats/leaderboard", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser(member);
 	});
 
 	it("returns all six category leaderboards for a logged-in member", async () => {
@@ -141,8 +76,8 @@ describe("GET /api/app/stats/leaderboard", () => {
 		const api = createApi();
 		const res = await api.request(
 			"/api/app/stats/leaderboard?limit=3",
-			{ headers: { Cookie: "session=valid-jwt" } },
-			{ SESSION_SECRET: "secret" },
+			{ headers: { Cookie: SESSION_COOKIE } },
+			env,
 		);
 
 		expect(res.status).toBe(200);
@@ -162,8 +97,9 @@ describe("GET /api/app/stats/leaderboard", () => {
 	});
 
 	it("returns 401 without session cookie", async () => {
+		mockSessionUser(null);
 		const api = createApi();
-		const res = await api.request("/api/app/stats/leaderboard", {}, { SESSION_SECRET: "secret" });
+		const res = await api.request("/api/app/stats/leaderboard", {}, env);
 
 		expect(res.status).toBe(401);
 	});

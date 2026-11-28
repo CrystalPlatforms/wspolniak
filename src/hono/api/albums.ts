@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { downloadZip } from "client-zip";
-import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { albumDownloadNames, buildAlbumVideosHtml } from "@/core/album-downloads";
+import { albumZipFilename } from "@/core/album-downloads";
 import { canManageAlbum } from "@/core/authorization";
-import { AppError } from "@/core/errors";
-import type { AlbumItem } from "@/db/albums";
 import {
 	addAlbumItems,
 	addAlbumItemsSchema,
@@ -20,27 +17,23 @@ import {
 	setAlbumCover,
 	updateAlbumSchema,
 } from "@/db/albums";
-import { createHono } from "@/hono/factory";
-import { authMiddleware } from "@/hono/middleware/auth";
-import { deleteCfImages, getImageUrl } from "@/images/client";
+import { createAuthedApi } from "@/hono/factory";
+import { forbidden, orNotFound, parseJson } from "@/hono/http";
+import { getImageUrl } from "@/images/client";
+import { cloudflareImagesFromEnv, deleteCfImages } from "@/images/cloudflare";
 import { contentDispositionAttachment } from "@/lib/content-disposition";
 
-const albumsEndpoint = createHono();
-
-albumsEndpoint.use("*", authMiddleware());
+const albumsEndpoint = createAuthedApi();
 
 // POST /albums — tytuł + ≥1 własne zdjęcie (cfImageId po uploadzie po stronie klienta).
 albumsEndpoint.post("/", async (c) => {
 	const user = c.get("user");
-	const parsed = createAlbumSchema.safeParse(await c.req.json());
-	if (!parsed.success) {
-		return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
-	}
+	const data = await parseJson(c, createAlbumSchema);
 
 	const { album, items } = await createAlbum({
 		creatorId: user.userId,
-		title: parsed.data.title,
-		photoIds: parsed.data.photoIds,
+		title: data.title,
+		photoIds: data.photoIds,
 	});
 
 	return c.json(
@@ -85,10 +78,7 @@ albumsEndpoint.get("/newest", async (c) => {
 
 // GET /albums/:id — szczegóły albumu + elementy w kolejności dodawania.
 albumsEndpoint.get("/:id", async (c) => {
-	const detail = await getAlbumById(c.req.param("id"));
-	if (!detail) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const detail = await orNotFound(getAlbumById(c.req.param("id")));
 	return c.json({
 		data: detail,
 		meta: { imageAccountHash: c.env.CLOUDFLARE_IMAGES_ACCOUNT_HASH },
@@ -103,31 +93,18 @@ albumsEndpoint.post("/:id/items", async (c) => {
 	const user = c.get("user");
 	const albumId = c.req.param("id");
 
-	const detail = await getAlbumById(albumId);
-	if (!detail) {
-		return c.json({ error: "Not found" }, 404);
-	}
-	if (detail.creatorId !== user.userId && user.role !== "admin") {
-		return c.json({ error: "Forbidden" }, 403);
+	const detail = await orNotFound(getAlbumById(albumId));
+	if (!canManageAlbum(user, detail)) {
+		throw forbidden();
 	}
 
-	const parsed = addAlbumItemsSchema.safeParse(await c.req.json());
-	if (!parsed.success) {
-		return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
-	}
+	const data = await parseJson(c, addAlbumItemsSchema);
 
-	let added: AlbumItem[];
-	try {
-		added = await addAlbumItems({
-			albumId,
-			kind: parsed.data.kind,
-			refs: parsed.data.refs,
-		});
-	} catch (e) {
-		if (e instanceof AppError)
-			return c.json({ error: e.message }, e.status as ContentfulStatusCode);
-		throw e;
-	}
+	const added = await addAlbumItems({
+		albumId,
+		kind: data.kind,
+		refs: data.refs,
+	});
 
 	return c.json({ data: { added: added.length } }, 201);
 });
@@ -139,20 +116,14 @@ albumsEndpoint.patch("/:id", async (c) => {
 	const user = c.get("user");
 	const albumId = c.req.param("id");
 
-	const detail = await getAlbumById(albumId);
-	if (!detail) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const detail = await orNotFound(getAlbumById(albumId));
 	if (!canManageAlbum(user, detail)) {
-		return c.json({ error: "Forbidden" }, 403);
+		throw forbidden();
 	}
 
-	const parsed = updateAlbumSchema.safeParse(await c.req.json());
-	if (!parsed.success) {
-		return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
-	}
+	const data = await parseJson(c, updateAlbumSchema);
 
-	const { title, coverItemId } = parsed.data;
+	const { title, coverItemId } = data;
 
 	if (coverItemId !== undefined) {
 		const coverItem = detail.items.find((item) => item.id === coverItemId);
@@ -168,9 +139,7 @@ albumsEndpoint.patch("/:id", async (c) => {
 		await setAlbumCover(albumId, coverItemId);
 	}
 
-	const refreshed = await getAlbumById(albumId);
-
-	return c.json({ data: { id: albumId, title: refreshed?.title ?? detail.title } });
+	return c.json({ data: { id: albumId, title: title ?? detail.title } });
 });
 
 // DELETE /albums/:id — usuwa album (#173). Zdjęcia WŁASNE (own_image) są
@@ -182,12 +151,9 @@ albumsEndpoint.delete("/:id", async (c) => {
 	const user = c.get("user");
 	const albumId = c.req.param("id");
 
-	const detail = await getAlbumById(albumId);
-	if (!detail) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const detail = await orNotFound(getAlbumById(albumId));
 	if (!canManageAlbum(user, detail)) {
-		return c.json({ error: "Forbidden" }, 403);
+		throw forbidden();
 	}
 
 	// Zdjęcia własne do czyszczenia z CF — refy zbieramy z już pobranych elementów.
@@ -195,10 +161,7 @@ albumsEndpoint.delete("/:id", async (c) => {
 		.filter((item) => item.kind === "own_image")
 		.map((item) => item.ref);
 
-	await deleteCfImages(
-		{ accountId: c.env.CLOUDFLARE_ACCOUNT_ID, apiToken: c.env.CLOUDFLARE_IMAGES_API_TOKEN },
-		ownImageIds,
-	);
+	await deleteCfImages(cloudflareImagesFromEnv(c.env), ownImageIds);
 
 	const deletedImageIds = (await deleteAlbum(albumId)) ?? [];
 
@@ -212,18 +175,12 @@ albumsEndpoint.delete("/:id/items/:itemId", async (c) => {
 	const user = c.get("user");
 	const albumId = c.req.param("id");
 
-	const detail = await getAlbumById(albumId);
-	if (!detail) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const detail = await orNotFound(getAlbumById(albumId));
 	if (!canManageAlbum(user, detail)) {
-		return c.json({ error: "Forbidden" }, 403);
+		throw forbidden();
 	}
 
-	const removed = await removeAlbumItem(albumId, c.req.param("itemId"));
-	if (!removed) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const removed = await orNotFound(removeAlbumItem(albumId, c.req.param("itemId")));
 
 	return c.json({ data: { id: removed.id } });
 });
@@ -233,10 +190,7 @@ albumsEndpoint.delete("/:id/items/:itemId", async (c) => {
 // dopiero, gdy writer ZIP-a do niego dochodzi (stała pamięć w Workerze).
 // client-zip pakuje metodą store: JPEG jest już skompresowany, CPU ≈ 0.
 albumsEndpoint.get("/:id/photos.zip", async (c) => {
-	const detail = await getAlbumById(c.req.param("id"));
-	if (!detail) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const detail = await orNotFound(getAlbumById(c.req.param("id")));
 
 	const photos = detail.items.filter((item) => item.kind !== "video");
 	if (photos.length === 0) {
@@ -258,34 +212,7 @@ albumsEndpoint.get("/:id/photos.zip", async (c) => {
 	return new Response(zip.body, {
 		headers: {
 			"Content-Type": "application/zip",
-			"Content-Disposition": contentDispositionAttachment(albumDownloadNames(detail.title).zip),
-		},
-	});
-});
-
-// GET /albums/:id/videos.html — plik HTML z linkami YouTube (#175). Wideo
-// usunięte z biblioteki (video === null) pomijamy; pusty zbiór → 404
-// (przycisk i tak jest wtedy schowany w UI).
-albumsEndpoint.get("/:id/videos.html", async (c) => {
-	const detail = await getAlbumById(c.req.param("id"));
-	if (!detail) {
-		return c.json({ error: "Not found" }, 404);
-	}
-
-	// Video v2 (#194): biblioteka zniknęła, a wiersze album_items kind=video czyści
-	// migracja — metadane wideo nie mają źródła, więc lista jest zawsze pusta
-	// (endpoint zostaje dla starych klientów i zwraca 404 jak przy braku wideo).
-	const videos: { title: string; youtubeVideoId: string }[] = [];
-	if (videos.length === 0) {
-		return c.json({ error: "Ten album nie ma wideo do pobrania" }, 404);
-	}
-
-	return new Response(buildAlbumVideosHtml(detail.title, videos), {
-		headers: {
-			"Content-Type": "text/html; charset=utf-8",
-			"Content-Disposition": contentDispositionAttachment(
-				albumDownloadNames(detail.title).videosHtml,
-			),
+			"Content-Disposition": contentDispositionAttachment(albumZipFilename(detail.title)),
 		},
 	});
 });

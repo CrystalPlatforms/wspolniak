@@ -3,13 +3,14 @@ import type { InferSelectModel } from "drizzle-orm";
 import { and, asc, eq, ilike, isNull } from "drizzle-orm";
 import { getDb } from "@/db/setup";
 import { generateToken } from "./crypto";
-import { users } from "./table";
+import { type SessionPayload, verifySessionCookie } from "./session";
+import { type Role, users } from "./table";
 
 export type User = InferSelectModel<typeof users>;
 
 interface CreateUserInput {
 	name: string;
-	role: string;
+	role: Role;
 	tokenHash: string;
 }
 
@@ -59,6 +60,21 @@ export async function findActiveUserById(id: string): Promise<User | null> {
 	return rows[0] ?? null;
 }
 
+/**
+ * Sesja z tokenu cookie: null, gdy token jest nieważny albo konto już nie istnieje.
+ * Imię i rola pochodzą z bazy, nie z podpisu — usunięcie członka unieważnia sesję.
+ */
+export async function resolveSessionUser(
+	token: string | undefined,
+	secret: string,
+): Promise<SessionPayload | null> {
+	if (!token) return null;
+	const payload = await verifySessionCookie(token, secret);
+	if (!payload) return null;
+	const user = await findActiveUserById(payload.userId);
+	return user ? { userId: user.id, name: user.name, role: user.role } : null;
+}
+
 export async function findUserByTokenHash(tokenHash: string): Promise<User | null> {
 	const rows = await getDb()
 		.select()
@@ -88,7 +104,7 @@ export interface MemberOption {
 /**
  * Aktywni członkowie do dropdownu @mention. Opcjonalnie filtrowani po imieniu
  * (case-insensitive, contains). Limit 20 — dropdown pokazuje pierwsze trafienia,
- * co wystarcza dla rodzinnej apki i chroni przed过度 dużym payloadem.
+ * co wystarcza dla rodzinnej apki i chroni przed zbyt dużym payloadem.
  */
 export async function listMembersForMentions(query?: string): Promise<MemberOption[]> {
 	const trimmed = query?.trim() ?? "";

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Założenia kontraktu: POST /api/auth/logout kasuje httpOnly cookie sesyjne
-// (Set-Cookie z Max-Age=0 w przeszłości, path / — jak przy ustawianiu) i zwraca
+// (Set-Cookie z Max-Age=0, path / i resztą atrybutów jak przy ustawianiu) i wraca
 // 200 {data:{ok:true}}. Endpoint publiczny — wylogowanie nikomu nie szkodzi.
 import { Hono } from "hono";
-import { SESSION_COOKIE_NAME } from "@/db/identity/session";
+import { SESSION_COOKIE_NAME, SESSION_TTL_SECONDS } from "@/db/identity/session";
 import logoutEndpoint from "./logout";
 
 function createApi() {
@@ -24,5 +24,6 @@ describe("POST /api/auth/logout", () => {
 		expect(setCookie).toContain(`${SESSION_COOKIE_NAME}=`);
 		expect(setCookie).toContain("Max-Age=0");
 		expect(setCookie).toContain("Path=/");
+		expect(setCookie).not.toContain(`Max-Age=${SESSION_TTL_SECONDS}`);
 	});
 });

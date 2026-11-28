@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useCallback, useState } from "react";
-import { type ChunkPlan, planChunks } from "./plan-chunks";
+import { planChunks } from "./plan-chunks";
 
 /** Rozmiar chunka uploadu — 16 MiB (dobry margines pod limit 100 MB Workera). */
-export const VIDEO_CHUNK_SIZE_BYTES = 16 * 1024 * 1024;
+const VIDEO_CHUNK_SIZE_BYTES = 16 * 1024 * 1024;
 
 /**
  * Cokolwiek z `size`, `type` i `slice(start,end)` — `File` / `Blob` to spełnia.
@@ -22,11 +21,8 @@ export interface VideoUploadInput {
 }
 
 export interface VideoUploadDeps {
-	/** Jedyna granica sieci — mockowana w testach, realny `fetch` w hooku. */
+	/** Jedyna granica sieci — mockowana w testach, w aplikacji realny `fetch`. */
 	fetchFn: typeof fetch;
-	/** Wstrzykiwane dla testów; domyślnie `planChunks`. */
-	planChunksFn?: (size: number, chunkSize: number) => ChunkPlan[];
-	chunkSize?: number;
 }
 
 export interface VideoUploadProgress {
@@ -68,7 +64,7 @@ async function errorMessage(res: Response): Promise<string> {
  * 3. `POST /confirm` — passthrough (#194): NIC nie zapisuje, zwraca id + miniaturę,
  *    które klient osadza w payloadzie posta.
  *
- * Błąd na którymś kroku → rzucany (hook ustawia `error`).
+ * Błąd na którymś kroku → rzucany jako `VideoUploadHttpError` (inne błędy propagują).
  */
 export async function runVideoUpload(
 	input: VideoUploadInput,
@@ -76,8 +72,7 @@ export async function runVideoUpload(
 	deps: VideoUploadDeps,
 ): Promise<UploadedVideo> {
 	const { fetchFn } = deps;
-	const chunkSize = deps.chunkSize ?? VIDEO_CHUNK_SIZE_BYTES;
-	const plan = (deps.planChunksFn ?? planChunks)(input.file.size, chunkSize);
+	const plan = planChunks(input.file.size, VIDEO_CHUNK_SIZE_BYTES);
 
 	const sessionRes = await fetchFn("/api/video/upload-session", {
 		method: "POST",
@@ -139,59 +134,4 @@ export async function runVideoUpload(
 	};
 
 	return { youtubeVideoId: video.youtubeVideoId, thumbnailUrl: video.thumbnailUrl };
-}
-
-export interface UseVideoUploadResult {
-	upload: (input: VideoUploadInput) => Promise<UploadedVideo>;
-	isPending: boolean;
-	/** Postęp 0-100 %, lub null gdy bezczynny. */
-	progress: number | null;
-	error: Error | null;
-	result: UploadedVideo | null;
-	reset: () => void;
-}
-
-/** Hook-właściciel uploadu: stan `isPending`/`progress`/`error`/`result`, realny `fetch`. */
-export function useVideoUpload(): UseVideoUploadResult {
-	const [isPending, setIsPending] = useState(false);
-	const [progress, setProgress] = useState<number | null>(null);
-	const [error, setError] = useState<Error | null>(null);
-	const [result, setResult] = useState<UploadedVideo | null>(null);
-
-	const upload = useCallback(async (input: VideoUploadInput): Promise<UploadedVideo> => {
-		setError(null);
-		setResult(null);
-		setIsPending(true);
-		setProgress(0);
-		try {
-			const video = await runVideoUpload(
-				input,
-				(p) =>
-					setProgress(p.totalBytes === 0 ? 0 : Math.round((p.uploadedBytes / p.totalBytes) * 100)),
-				{ fetchFn: fetch },
-			);
-			setResult(video);
-			setProgress(100);
-			return video;
-		} catch (e) {
-			setError(e instanceof Error ? e : new Error(String(e)));
-			throw e;
-		} finally {
-			setIsPending(false);
-		}
-	}, []);
-
-	return {
-		upload,
-		isPending,
-		progress,
-		error,
-		result,
-		reset: () => {
-			setError(null);
-			setResult(null);
-			setProgress(null);
-			setIsPending(false);
-		},
-	};
 }

@@ -3,7 +3,8 @@
 // Custom CF Workers entry: routes /api/* to Hono, /app/u/* to auth, rest to TanStack Start.
 // `scheduled` handler odpala cron kalendarza (D-0 posty od admina).
 /// <reference types="vite/client" />
-import { initDatabase } from "@/db";
+import { MAGIC_LINK_PATH } from "@/db/identity/magic-link";
+import { initDatabaseFromEnv } from "@/db/setup";
 import { resolveDocsRedirect } from "@/docs/host";
 import { apiHono } from "@/hono/api";
 import authRoute from "@/hono/api/auth";
@@ -11,7 +12,7 @@ import { createHono } from "@/hono/factory";
 import { runScheduled } from "@/scheduled";
 
 const authHono = createHono();
-authHono.route("/app/u", authRoute);
+authHono.route(MAGIC_LINK_PATH, authRoute);
 
 // Obejście błędu SSR HMR „createStartHandler is not a function" (TanStack/router#7285):
 // statyczny import `@tanstack/react-start/server-entry` traci eksport createStartHandler
@@ -43,11 +44,7 @@ if (import.meta.hot) {
 
 export default {
 	fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		initDatabase({
-			host: env.DATABASE_HOST,
-			username: env.DATABASE_USERNAME,
-			password: env.DATABASE_PASSWORD,
-		});
+		initDatabaseFromEnv(env);
 
 		const url = new URL(request.url);
 
@@ -55,7 +52,7 @@ export default {
 			return apiHono.fetch(request, env, ctx);
 		}
 
-		if (url.pathname.startsWith("/app/u/")) {
+		if (url.pathname.startsWith(`${MAGIC_LINK_PATH}/`)) {
 			return authHono.fetch(request, env, ctx);
 		}
 
@@ -74,13 +71,9 @@ export default {
 			handler.fetch(request, { context: { fromFetch: true } }),
 		);
 	},
-	async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-		initDatabase({
-			host: env.DATABASE_HOST,
-			username: env.DATABASE_USERNAME,
-			password: env.DATABASE_PASSWORD,
-		});
+	async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+		initDatabaseFromEnv(env);
 		// Codzienny cron kalendarza (D-0 posty od admina) — jedyny trigger workera.
-		await runScheduled(controller, env, ctx);
+		await runScheduled(env, ctx);
 	},
 };

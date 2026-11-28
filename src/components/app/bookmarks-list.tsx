@@ -6,7 +6,7 @@ import { PostCard, type PostCardPost } from "@/components/app/post-card";
 import { PENDING_SKELETONS, PostCardSkeleton } from "@/components/app/post-card-skeleton";
 
 /** Współdzielony klucz zapytania o pełną listę zapisanych postów (strona Biblioteka). */
-export const BOOKMARKED_POSTS_KEY = ["bookmarks", "list"] as const;
+const BOOKMARKED_POSTS_KEY = ["bookmarks", "list"] as const;
 
 /** Odpowiedź GET /api/app/bookmarks — pełne posty + hash konta zdjęć. */
 interface BookmarksResponse {

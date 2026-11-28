@@ -1,44 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { canPinPost } from "@/core/authorization";
-import { PinnedLimitError, pinPost, unpinPost } from "@/db/pinned-posts";
+import { pinPost, unpinPost } from "@/db/pinned-posts";
 import { getPostById } from "@/db/posts/queries";
-import { createHono } from "@/hono/factory";
-import { authMiddleware } from "@/hono/middleware/auth";
+import { createAuthedApi } from "@/hono/factory";
+import { forbidden, orNotFound } from "@/hono/http";
 
-const pinnedPostsEndpoint = createHono();
-
-pinnedPostsEndpoint.use("*", authMiddleware());
+const pinnedPostsEndpoint = createAuthedApi();
 
 pinnedPostsEndpoint.post("/:id/pin", async (c) => {
-	const user = c.get("user");
-	if (!canPinPost(user)) {
-		return c.json({ error: "Forbidden" }, 403);
+	if (!canPinPost(c.get("user"))) {
+		throw forbidden();
 	}
 
-	const post = await getPostById(c.req.param("id"));
-	if (!post) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const post = await orNotFound(getPostById(c.req.param("id")));
 
-	try {
-		await pinPost(post.id);
-	} catch (error) {
-		if (error instanceof PinnedLimitError) {
-			return c.json({ error: "Osiągnięto limit przypiętych postów (3)" }, 422);
-		}
-		throw error;
-	}
+	await pinPost(post.id);
 	return c.json({ data: { id: post.id, pinned: true } });
 });
 
 pinnedPostsEndpoint.delete("/:id/pin", async (c) => {
-	const user = c.get("user");
-	if (!canPinPost(user)) {
-		return c.json({ error: "Forbidden" }, 403);
+	if (!canPinPost(c.get("user"))) {
+		throw forbidden();
 	}
 
-	await unpinPost(c.req.param("id"));
-	return c.json({ data: { id: c.req.param("id"), pinned: false } });
+	const postId = c.req.param("id");
+	await unpinPost(postId);
+	return c.json({ data: { id: postId, pinned: false } });
 });
 
 export default pinnedPostsEndpoint;

@@ -70,7 +70,7 @@ describe("startResumableUpload", () => {
 		}
 
 		expect(thrown).toBeInstanceOf(AppError);
-		expect((thrown as AppError).code).toBe("UNAUTHORIZED");
+		expect((thrown as AppError).status).toBe(401);
 		// AC: błędy YouTube nigdy nie mogą wyciec jako surowe
 		expect((thrown as AppError).message).not.toContain("SECRET-LEAK");
 	});
@@ -153,7 +153,7 @@ describe("forwardChunk", () => {
 		}
 
 		expect(thrown).toBeInstanceOf(AppError);
-		expect((thrown as AppError).code).toBe("UNAUTHORIZED");
+		expect((thrown as AppError).status).toBe(403);
 		expect((thrown as AppError).message).not.toContain("SECRET-LEAK");
 	});
 });

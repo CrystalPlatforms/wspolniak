@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { AppError } from "@/core/errors";
+import { magicLinkPath } from "@/db/identity/magic-link";
 import {
 	findActiveUserById,
 	listActiveMembers,
 	regenerateMemberToken,
 } from "@/db/identity/queries";
 import { getShareCode } from "@/db/instance/queries";
+import { shareLoginSchema, shareVerifySchema } from "@/db/instance/schema";
 import { createHono } from "@/hono/factory";
+import { forbidden, orNotFound, parseJson } from "@/hono/http";
 import { createRateLimiter } from "@/hono/middleware/rate-limit";
 
 // #166 + rewizja usera (2026-08-24): stały kod admina 1219 WRACA (decyzja
@@ -19,16 +23,21 @@ const loginLimiter = createRateLimiter(SHARE_RATE_LIMIT);
 
 const shareEndpoint = createHono();
 
-shareEndpoint.post("/verify", verifyLimiter, async (c) => {
-	const body = await c.req.json<{ code?: string }>();
+/** Brak zapisanego kodu w instancji = każdy kod jest zły. */
+async function matchesStoredCode(code: string | undefined): Promise<boolean> {
+	const storedCode = await getShareCode();
+	return Boolean(storedCode) && code === storedCode;
+}
 
-	if (body.code === ADMIN_SHARE_CODE) {
+shareEndpoint.post("/verify", verifyLimiter, async (c) => {
+	const { code } = await parseJson(c, shareVerifySchema);
+
+	if (code === ADMIN_SHARE_CODE) {
 		return c.json({ isAdmin: true });
 	}
 
-	const storedCode = await getShareCode();
-	if (!storedCode || body.code !== storedCode) {
-		return c.json({ error: "Invalid code" }, 401);
+	if (!(await matchesStoredCode(code))) {
+		throw new AppError("Invalid code", 401);
 	}
 
 	const members = await listActiveMembers();
@@ -40,34 +49,29 @@ shareEndpoint.post("/verify", verifyLimiter, async (c) => {
 });
 
 shareEndpoint.post("/login", loginLimiter, async (c) => {
-	const body = await c.req.json<{ code?: string; memberId?: string }>();
+	const { code, memberId } = await parseJson(c, shareLoginSchema);
 
-	if (body.code === ADMIN_SHARE_CODE) {
-		const members = await listActiveMembers();
-		const admin = members.find((m) => m.role === "admin");
-		if (!admin) {
-			return c.json({ error: "Admin not found" }, 404);
-		}
+	if (code === ADMIN_SHARE_CODE) {
+		const admin = await orNotFound(
+			(await listActiveMembers()).find((m) => m.role === "admin"),
+			"Admin not found",
+		);
 		const { plaintextToken } = await regenerateMemberToken(admin.id);
-		return c.json({ redirectUrl: `/app/u/${plaintextToken}` });
+		return c.json({ redirectUrl: magicLinkPath(plaintextToken) });
 	}
 
-	const storedCode = await getShareCode();
-	if (!storedCode || body.code !== storedCode) {
-		return c.json({ error: "Invalid code" }, 401);
+	if (!(await matchesStoredCode(code))) {
+		throw new AppError("Invalid code", 401);
 	}
 
-	const user = await findActiveUserById(body.memberId ?? "");
-	if (!user) {
-		return c.json({ error: "Member not found" }, 404);
-	}
+	const user = await orNotFound(findActiveUserById(memberId ?? ""), "Member not found");
 
 	if (user.role !== "member") {
-		return c.json({ error: "Forbidden" }, 403);
+		throw forbidden();
 	}
 
 	const { plaintextToken } = await regenerateMemberToken(user.id);
-	return c.json({ redirectUrl: `/app/u/${plaintextToken}` });
+	return c.json({ redirectUrl: magicLinkPath(plaintextToken) });
 });
 
 export default shareEndpoint;

@@ -10,7 +10,7 @@ interface BookmarkButtonProps {
 }
 
 /** Współdzielony klucz zapytania o zbiór zapisanych postów (deduplikowany przez cache). */
-export const SAVED_POSTS_KEY = ["bookmarks", "saved"] as const;
+const SAVED_POSTS_KEY = ["bookmarks", "saved"] as const;
 
 /** Kolor ikony zakładki (kontur + wypełnienie) gdy post jest zapisany — żółty. */
 const BOOKMARK_SAVED_COLOR = "#fcc740";

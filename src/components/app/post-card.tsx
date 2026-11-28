@@ -28,10 +28,10 @@ import { VideoPosterButton } from "./video-poster-button";
 const MAX_FEED_IMAGES = 2;
 
 /** Etapy choreografii karty (#145): nagłówek+opis → reakcje+komentarze → media. */
-export const POST_CARD_STAGES = ["text", "reactions", "photos"] as const;
-export type PostCardStage = (typeof POST_CARD_STAGES)[number];
+const POST_CARD_STAGES = ["text", "reactions", "photos"] as const;
+type PostCardStage = (typeof POST_CARD_STAGES)[number];
 
-export interface PostCardImage {
+interface PostCardImage {
 	id: string;
 	postId: string;
 	cfImageId: string;

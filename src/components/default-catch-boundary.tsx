@@ -6,7 +6,6 @@ import {
 	IconBug,
 	IconChevronDown,
 	IconHome,
-	IconMail,
 	IconRefresh,
 } from "@tabler/icons-react";
 import type { ErrorComponentProps } from "@tanstack/react-router";
@@ -28,20 +27,10 @@ export function DefaultCatchBoundary({ error }: ErrorComponentProps) {
 	// biome-ignore lint/suspicious/noConsole: surface route errors for debugging
 	console.error(error);
 
-	// Format error details for display (nowszy typ ErrorComponentProps nie
-	// gwarantuje Error — zawężamy zamiast sięgać po własności na ślepo)
+	// ErrorComponentProps nie gwarantuje instancji Error — zawężamy zamiast czytać pola na ślepo.
 	const errorInstance = error instanceof Error ? error : undefined;
-	const errorMessage = errorInstance?.message ?? "An unexpected error occurred";
+	const errorMessage = errorInstance?.message ?? "Wystąpił nieoczekiwany błąd";
 	const errorStack = errorInstance?.stack ?? "";
-	const hasStack = errorStack.length > 0;
-
-	const handleReportError = () => {
-		const subject = encodeURIComponent("Error Report");
-		const body = encodeURIComponent(
-			`An error occurred in the application:\n\nError: ${errorMessage}\n\nStack Trace:\n${errorStack}\n\nPlease describe what you were doing when this error occurred:`,
-		);
-		window.location.href = `mailto:support@example.com?subject=${subject}&body=${body}`;
-	};
 
 	return (
 		<div className="min-h-[60vh] flex items-center justify-center p-4">
@@ -52,33 +41,31 @@ export function DefaultCatchBoundary({ error }: ErrorComponentProps) {
 							<IconAlertTriangle className="h-5 w-5 text-destructive" aria-hidden="true" />
 						</div>
 						<div>
-							<CardTitle className="text-xl">Something went wrong</CardTitle>
+							<CardTitle className="text-xl">Coś poszło nie tak</CardTitle>
 							<p className="text-sm text-muted-foreground">
-								We encountered an unexpected error. Please try again.
+								Wystąpił nieoczekiwany błąd. Spróbuj jeszcze raz.
 							</p>
 						</div>
 					</div>
 				</CardHeader>
 
 				<CardContent className="space-y-6">
-					{/* Error Alert */}
 					<Alert variant="destructive">
 						<IconAlertTriangle className="h-4 w-4" aria-hidden="true" />
 						<AlertDescription className="font-medium">{errorMessage}</AlertDescription>
 					</Alert>
 
-					{/* Action Buttons */}
 					<div className="flex flex-col sm:flex-row gap-3">
 						<Button onClick={() => router.invalidate()} className="flex items-center gap-2">
 							<IconRefresh className="h-4 w-4" aria-hidden="true" />
-							Try Again
+							Spróbuj ponownie
 						</Button>
 
 						{isRoot ? (
 							<Button variant="outline" asChild>
 								<Link to="/" className="flex items-center gap-2">
 									<IconHome className="h-4 w-4" aria-hidden="true" />
-									Go to IconHome
+									Strona główna
 								</Link>
 							</Button>
 						) : (
@@ -88,13 +75,12 @@ export function DefaultCatchBoundary({ error }: ErrorComponentProps) {
 								className="flex items-center gap-2"
 							>
 								<IconArrowLeft className="h-4 w-4" aria-hidden="true" />
-								Go Back
+								Wstecz
 							</Button>
 						)}
 					</div>
 
-					{/* Error Details (Collapsible) */}
-					{hasStack && (
+					{errorStack.length > 0 && (
 						<Collapsible open={showDetails} onOpenChange={setShowDetails}>
 							<CollapsibleTrigger asChild>
 								<Button
@@ -103,7 +89,7 @@ export function DefaultCatchBoundary({ error }: ErrorComponentProps) {
 									className="flex items-center gap-2 text-muted-foreground hover:text-foreground"
 								>
 									<IconBug className="h-4 w-4" aria-hidden="true" />
-									Technical Details
+									Szczegóły techniczne
 									<IconChevronDown
 										className={`h-4 w-4 transition-transform duration-200 ${showDetails ? "rotate-180" : ""}`}
 										aria-hidden="true"
@@ -112,7 +98,7 @@ export function DefaultCatchBoundary({ error }: ErrorComponentProps) {
 							</CollapsibleTrigger>
 							<CollapsibleContent className="space-y-2">
 								<div className="rounded-lg bg-muted p-4">
-									<h4 className="text-sm font-medium mb-2">Error Stack Trace:</h4>
+									<h4 className="text-sm font-medium mb-2">Stos wywołań:</h4>
 									<pre className="text-xs text-muted-foreground whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
 										{errorStack}
 									</pre>
@@ -121,22 +107,8 @@ export function DefaultCatchBoundary({ error }: ErrorComponentProps) {
 						</Collapsible>
 					)}
 
-					{/* Help Section */}
-					<div className="border-t pt-4">
-						<div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-							<div className="text-sm text-muted-foreground">
-								If this error persists, please report it to our support team.
-							</div>
-							<Button
-								variant="outline"
-								size="sm"
-								onClick={handleReportError}
-								className="flex items-center gap-2"
-							>
-								<IconMail className="h-4 w-4" aria-hidden="true" />
-								Report Error
-							</Button>
-						</div>
+					<div className="border-t pt-4 text-sm text-muted-foreground">
+						Jeśli błąd się powtarza, zgłoś go administratorowi.
 					</div>
 				</CardContent>
 			</Card>

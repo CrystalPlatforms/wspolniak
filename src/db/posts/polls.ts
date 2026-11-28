@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { AppError, type Result } from "@/core/errors";
+import { AppError } from "@/core/errors";
 import { getDb } from "@/db/setup";
 import type { PostPollPayload } from "./schema";
 import { postPollSchema } from "./schema";
@@ -20,13 +20,13 @@ export interface PostPollResults {
  * idempotentny (ankiety postów nie mają wycofywania głosu — decyzja PRD #240).
  * Głosowanie tajne: zwracamy wyłącznie liczniki i głos WYWOŁUJĄCEGO.
  * Post musi istnieć (nie usunięty) i mieć ankietę, a indeks musi mieścić się
- * w zakresie jej opcji — inaczej Result 404/400.
+ * w zakresie jej opcji — inaczej AppError 404/400.
  */
 export async function voteOnPostPoll(
 	postId: string,
 	userId: string,
 	optionIndex: number,
-): Promise<Result<PostPollResults>> {
+): Promise<PostPollResults> {
 	const rows = await getDb()
 		.select({ poll: posts.poll })
 		.from(posts)
@@ -34,14 +34,14 @@ export async function voteOnPostPoll(
 		.limit(1);
 	const row = rows[0];
 	if (!row) {
-		return { ok: false, error: new AppError("Post nie istnieje", "NOT_FOUND", 404) };
+		throw new AppError("Post nie istnieje", 404);
 	}
 	if (!row.poll) {
-		return { ok: false, error: new AppError("Ten post nie ma ankiety", "VALIDATION", 400) };
+		throw new AppError("Ten post nie ma ankiety", 400);
 	}
 	const parsed = postPollSchema.safeParse(row.poll);
 	if (!parsed.success || optionIndex >= parsed.data.options.length) {
-		return { ok: false, error: new AppError("Nieprawidłowa opcja głosowania", "VALIDATION", 400) };
+		throw new AppError("Nieprawidłowa opcja głosowania", 400);
 	}
 
 	await getDb()
@@ -55,7 +55,7 @@ export async function voteOnPostPoll(
 		});
 
 	const counts = await getPostPollCounts(postId, parsed.data.options.length);
-	return { ok: true, data: { counts, myVoteIndex: optionIndex } };
+	return { counts, myVoteIndex: optionIndex };
 }
 
 /**

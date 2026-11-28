@@ -13,7 +13,7 @@ interface ComposerHeaderProps {
 	/** Strzałka powrotu — bez callbacku sam tytuł (tworzenie posta). */
 	onBack?: () => void;
 	/** Podpis strzałki (czytniki ekranu, tooltip). */
-	backLabel: string;
+	backLabel?: string;
 }
 
 /**
@@ -49,7 +49,6 @@ function ToolbarAction({
 	labelMobile,
 	icon: Icon,
 	onClick,
-	pressed,
 	hasPopup,
 	disabled,
 	unavailableReason,
@@ -58,7 +57,6 @@ function ToolbarAction({
 	labelMobile: string;
 	icon: typeof IconPaperclip;
 	onClick: () => void;
-	pressed?: boolean;
 	hasPopup?: boolean;
 	disabled?: boolean;
 	/** Przycisk niedostępny (np. ankieta w edycji posta): wyszarzony, z tą podpowiedzią. */
@@ -69,7 +67,6 @@ function ToolbarAction({
 		<button
 			type="button"
 			aria-label={label}
-			aria-pressed={hasPopup ? undefined : pressed}
 			aria-haspopup={hasPopup && !unavailable ? "dialog" : undefined}
 			// aria-disabled zamiast disabled: przycisk zostaje osiągalny dla czytników
 			// ekranu i pokazuje podpowiedź, a klik nic nie robi.
@@ -80,8 +77,7 @@ function ToolbarAction({
 			}}
 			disabled={disabled}
 			className={cn(
-				"flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border bg-background px-2 py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent sm:py-2 sm:text-sm",
-				pressed ? "border-primary bg-accent text-accent-foreground" : "border-input",
+				"flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-input bg-background px-2 py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent sm:py-2 sm:text-sm",
 				unavailable && "cursor-not-allowed opacity-50",
 			)}
 		>

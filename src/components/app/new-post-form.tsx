@@ -64,8 +64,6 @@ interface NewPostFormProps {
 	isSlowUpload?: boolean;
 	/** Postęp uploadu zdjęć z realnych bajtów ("Zdjęcie i/N - x%") — issue #203. */
 	imageProgress?: ImageUploadProgress | null;
-	/** Reviza #187: nagłówek (strzałka + "Nowy post") rysuje sama forma. */
-	onBack?: () => void;
 }
 
 /**
@@ -144,7 +142,6 @@ export function NewPostForm({
 	initialDescription,
 	isSlowUpload = false,
 	imageProgress = null,
-	onBack,
 }: NewPostFormProps) {
 	const [description, setDescription] = useState(initialDescription ?? "");
 	const [mentions, setMentions] = useState<Mention[]>([]);
@@ -289,7 +286,7 @@ export function NewPostForm({
 
 	return (
 		<form onSubmit={handleSubmit} className="space-y-4">
-			<ComposerHeader title="Nowy post" onBack={onBack} backLabel="Wróć do feeda" />
+			<ComposerHeader title="Nowy post" />
 
 			{error && (
 				<Alert variant="destructive">

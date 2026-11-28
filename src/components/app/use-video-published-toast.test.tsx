@@ -6,11 +6,7 @@
 
 import { renderHook } from "@testing-library/react";
 import { StrictMode } from "react";
-import {
-	useVideoPublishedToast,
-	VIDEO_PUBLISHED_TOAST,
-	VIDEO_PUBLISHED_TOAST_OPTIONS,
-} from "./use-video-published-toast";
+import { useVideoPublishedToast } from "./use-video-published-toast";
 
 const mockNavigate = vi.fn().mockResolvedValue(undefined);
 
@@ -29,24 +25,23 @@ describe("useVideoPublishedToast", () => {
 		vi.clearAllMocks();
 	});
 
-	it("shows the toast exactly once (also under StrictMode): from the top, black with a thin green border, 7s", () => {
+	it("shows the toast exactly once (also under StrictMode): from the top, black with a thin green border, auto-dismiss after 7s", () => {
 		const { rerender } = renderHook(() => useVideoPublishedToast(true), {
 			wrapper: StrictMode,
 		});
 
 		expect(toast.success).toHaveBeenCalledExactlyOnceWith(
-			VIDEO_PUBLISHED_TOAST,
-			VIDEO_PUBLISHED_TOAST_OPTIONS,
+			"Pełna jakość wideo będzie dostępna za kilka minut",
+			{
+				duration: 7000,
+				position: "top-center",
+				style: {
+					backgroundColor: "#000000",
+					color: "#ffffff",
+					border: "1px solid var(--primary)",
+				},
+			},
 		);
-		// Reviza usera: od góry (top-center), czarne tło, cienkie (1px) zielone
-		// (primary) obramowanie.
-		expect(VIDEO_PUBLISHED_TOAST_OPTIONS.position).toBe("top-center");
-		expect(VIDEO_PUBLISHED_TOAST_OPTIONS.duration).toBe(7000);
-		expect(VIDEO_PUBLISHED_TOAST_OPTIONS.style).toEqual({
-			backgroundColor: "#000000",
-			color: "#ffffff",
-			border: "1px solid var(--primary)",
-		});
 		expect(mockNavigate).toHaveBeenCalledExactlyOnceWith({
 			to: "/app",
 			search: { videoPublished: undefined },

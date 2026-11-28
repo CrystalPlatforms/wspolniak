@@ -48,7 +48,7 @@ function mockSelectChain(rows: unknown[]) {
 	const mockFrom = vi.fn().mockReturnValue({ orderBy: mockOrderBy });
 	const mockSelect = vi.fn().mockReturnValue({ from: mockFrom });
 	mockGetDb.mockReturnValue({ select: mockSelect } as never);
-	return { mockSelect, mockFrom, mockOrderBy };
+	return { mockSelect, mockFrom, mockOrderBy, mockLimit };
 }
 
 function mockDeleteChain(returningRows: PinnedRow[]) {
@@ -126,13 +126,14 @@ describe("listPinnedPostIds", () => {
 		vi.clearAllMocks();
 	});
 
-	it("returns postIds ordered by pinned_at DESC, capped at 3", async () => {
-		mockSelectChain([{ postId: "post-1" }, { postId: "post-2" }, { postId: "post-3" }]);
-		const { listPinnedPostIds } = await import("./queries");
+	it("returns postIds ordered by pinned_at DESC, capped at MAX_PINNED_POSTS", async () => {
+		const { mockLimit } = mockSelectChain([{ postId: "post-1" }, { postId: "post-2" }]);
+		const { listPinnedPostIds, MAX_PINNED_POSTS } = await import("./queries");
 
 		const result = await listPinnedPostIds();
 
-		expect(result).toEqual(["post-1", "post-2", "post-3"]);
+		expect(result).toEqual(["post-1", "post-2"]);
+		expect(mockLimit).toHaveBeenCalledWith(MAX_PINNED_POSTS);
 	});
 });
 
@@ -141,10 +142,14 @@ describe("pinPost limit", () => {
 		vi.clearAllMocks();
 	});
 
-	it("throws when 3 posts are already pinned", async () => {
+	it("throws AppError 422 with the limit in the message when MAX_PINNED_POSTS posts are already pinned", async () => {
 		mockCountSelect(3);
 		const { pinPost } = await import("./queries");
 
-		await expect(pinPost("post-4")).rejects.toThrow("limit");
+		await expect(pinPost("post-4")).rejects.toMatchObject({
+			name: "AppError",
+			status: 422,
+			message: "Osiągnięto limit przypiętych postów (3)",
+		});
 	});
 });

@@ -3,18 +3,12 @@
 import type { ExecutionContext } from "hono";
 import { Hono } from "hono";
 
-vi.mock("@/db/identity/session", () => ({
-	verifySessionCookie: vi.fn(),
-	SESSION_COOKIE_NAME: "session",
-}));
-
 vi.mock("@/db/identity/queries", () => ({
-	findActiveUserById: vi.fn(),
+	resolveSessionUser: vi.fn(),
 }));
 
 vi.mock("@/db/posts/queries", () => ({
 	createPost: vi.fn(),
-	listRecentPosts: vi.fn(),
 	getPostById: vi.fn(),
 	countUserPostsToday: vi.fn(),
 	updatePost: vi.fn(),
@@ -42,7 +36,6 @@ vi.mock("@/db/pinned-posts", () => ({
 }));
 
 vi.mock("@/core/feed", () => ({
-	assembleFeedPage: vi.fn(),
 	enrichPosts: vi.fn(),
 }));
 
@@ -72,12 +65,11 @@ vi.mock("@/hono/api/video", () => ({
 	fireAndForgetYoutubeDelete: vi.fn(),
 }));
 
-import { assembleFeedPage, enrichPosts } from "@/core/feed";
+import { AppError } from "@/core/errors";
+import { enrichPosts } from "@/core/feed";
 import { purgePostFiles, syncPostFiles, verifyPostFileKeys } from "@/core/post-files";
 import { deleteAlbumItemsByRefs } from "@/db/albums";
 import { deleteBookmarksByPost } from "@/db/bookmarks";
-import { findActiveUserById } from "@/db/identity/queries";
-import { verifySessionCookie } from "@/db/identity/session";
 import { createMentions, deleteMentionsByPost } from "@/db/mentions/queries";
 import { listPinnedPostIds } from "@/db/pinned-posts";
 import { attachPostFiles, getPostFile } from "@/db/post-files/queries";
@@ -93,14 +85,12 @@ import {
 	updatePost,
 } from "@/db/posts/queries";
 import { fireAndForgetYoutubeDelete } from "@/hono/api/video";
+import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
 import postsEndpoint from "./posts";
 
-const mockVerify = vi.mocked(verifySessionCookie);
 const mockListPinnedIds = vi.mocked(listPinnedPostIds);
-const mockFindUser = vi.mocked(findActiveUserById);
 const mockCreatePost = vi.mocked(createPost);
 const mockCountToday = vi.mocked(countUserPostsToday);
-const mockAssembleFeed = vi.mocked(assembleFeedPage);
 const mockEnrichPosts = vi.mocked(enrichPosts);
 const mockVerifyPostFileKeys = vi.mocked(verifyPostFileKeys);
 const mockSyncPostFiles = vi.mocked(syncPostFiles);
@@ -142,26 +132,14 @@ function r2Stub() {
 function authedRequest(_path: string, init?: RequestInit) {
 	return {
 		...init,
-		headers: { Cookie: "session=valid-jwt", ...init?.headers },
+		headers: { Cookie: SESSION_COOKIE, ...init?.headers },
 	};
 }
 
 describe("POST /api/app/posts", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerifyPostFileKeys.mockResolvedValue({ ok: true, data: undefined });
-		mockSyncPostFiles.mockResolvedValue({ ok: true, data: undefined });
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("creates post with valid input", async () => {
@@ -295,7 +273,7 @@ describe("POST /api/app/posts", () => {
 	});
 
 	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request(
 			"/api/app/posts",
@@ -371,7 +349,7 @@ describe("POST /api/app/posts", () => {
 
 		expect(res.status).toBe(429);
 		const body = (await res.json()) as { error: string };
-		expect(body.error).toContain("limit");
+		expect(body.error).toBe("Osiągnięto dzienny limit postów (50)");
 	});
 
 	it("registers dropdown mentions with the new post id (post-level, commentId null)", async () => {
@@ -414,49 +392,12 @@ describe("POST /api/app/posts", () => {
 	});
 });
 
-describe("GET /api/app/posts", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-		mockVerifyPostFileKeys.mockResolvedValue({ ok: true, data: undefined });
-		mockSyncPostFiles.mockResolvedValue({ ok: true, data: undefined });
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
-	});
-
-	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
-		const api = createApi();
-		const res = await api.request("/api/app/posts", {}, env);
-
-		expect(res.status).toBe(401);
-	});
-});
-
 describe("GET /api/app/posts/:id", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockListPinnedIds.mockResolvedValue([]);
 		mockEnrichPosts.mockImplementation(async (posts) => posts as never);
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("returns single post by id", async () => {
@@ -532,97 +473,6 @@ describe("GET /api/app/posts/:id", () => {
 	});
 });
 
-describe("GET /api/app/posts (paginated)", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-		mockVerifyPostFileKeys.mockResolvedValue({ ok: true, data: undefined });
-		mockSyncPostFiles.mockResolvedValue({ ok: true, data: undefined });
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
-	});
-
-	it("returns the feed page assembled by assembleFeedPage", async () => {
-		const now = new Date();
-		mockAssembleFeed.mockResolvedValue({
-			data: [
-				{
-					id: "post-1",
-					authorId: "u1",
-					description: "First",
-					createdAt: now,
-					updatedAt: now,
-					author: { id: "u1", name: "Tomek" },
-					images: [],
-					commentCount: 3,
-					videos: [],
-					poll: null,
-					location: null,
-					files: [],
-				},
-			],
-			meta: {
-				nextCursor: { createdAt: now.toISOString(), id: "post-1" },
-				imageAccountHash: "hash",
-			},
-		});
-
-		const api = createApi();
-		const res = await api.request("/api/app/posts", authedRequest("/api/app/posts"), env);
-
-		expect(res.status).toBe(200);
-		const body = (await res.json()) as {
-			data: Array<{ id: string }>;
-			meta: { nextCursor: { id: string } | null };
-		};
-		expect(body.data).toHaveLength(1);
-		expect(body.data[0]?.id).toBe("post-1");
-		expect(body.meta.nextCursor?.id).toBe("post-1");
-	});
-
-	it("calls assembleFeedPage without cursor on the first page", async () => {
-		mockAssembleFeed.mockResolvedValue({
-			data: [],
-			meta: { nextCursor: null, imageAccountHash: "" },
-		});
-
-		const api = createApi();
-		await api.request("/api/app/posts", authedRequest("/api/app/posts"), env);
-
-		expect(mockAssembleFeed).toHaveBeenCalledWith({
-			cursor: undefined,
-			imageAccountHash: undefined,
-		});
-	});
-
-	it("parses cursor from query params and passes it to assembleFeedPage", async () => {
-		mockAssembleFeed.mockResolvedValue({
-			data: [],
-			meta: { nextCursor: null, imageAccountHash: "" },
-		});
-
-		const api = createApi();
-		await api.request(
-			"/api/app/posts?cursor=2026-01-01T12:00:00.000Z_post-5",
-			authedRequest("/api/app/posts?cursor=2026-01-01T12:00:00.000Z_post-5"),
-			env,
-		);
-
-		expect(mockAssembleFeed).toHaveBeenCalledWith({
-			cursor: { createdAt: "2026-01-01T12:00:00.000Z", id: "post-5" },
-			imageAccountHash: undefined,
-		});
-	});
-});
-
 const now = new Date();
 const samplePost = {
 	id: "post-1",
@@ -641,19 +491,7 @@ const samplePost = {
 describe("PATCH /api/app/posts/:id", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerifyPostFileKeys.mockResolvedValue({ ok: true, data: undefined });
-		mockSyncPostFiles.mockResolvedValue({ ok: true, data: undefined });
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("allows author to edit their own post description", async () => {
@@ -677,17 +515,7 @@ describe("PATCH /api/app/posts/:id", () => {
 	});
 
 	it("allows admin to edit any post", async () => {
-		mockVerify.mockResolvedValue({ userId: "u2", name: "Admin", role: "admin" });
-		mockFindUser.mockResolvedValue({
-			id: "u2",
-			name: "Admin",
-			role: "admin",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u2", name: "Admin", role: "admin" });
 		mockGetPost.mockResolvedValue(samplePost);
 		mockUpdatePost.mockResolvedValue({ ...samplePost, description: "Admin edit" });
 
@@ -706,17 +534,7 @@ describe("PATCH /api/app/posts/:id", () => {
 	});
 
 	it("returns 403 for non-author non-admin member", async () => {
-		mockVerify.mockResolvedValue({ userId: "u2", name: "Kasia", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u2",
-			name: "Kasia",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u2", name: "Kasia", role: "member" });
 		mockGetPost.mockResolvedValue(samplePost);
 
 		const api = createApi();
@@ -752,7 +570,7 @@ describe("PATCH /api/app/posts/:id", () => {
 	});
 
 	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request(
 			"/api/app/posts/post-1",
@@ -815,19 +633,7 @@ describe("PATCH /api/app/posts/:id", () => {
 describe("PATCH /api/app/posts/:id — image operations", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerifyPostFileKeys.mockResolvedValue({ ok: true, data: undefined });
-		mockSyncPostFiles.mockResolvedValue({ ok: true, data: undefined });
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("adds new images to existing post via cfImageIds", async () => {
@@ -920,19 +726,7 @@ describe("PATCH /api/app/posts/:id — image operations", () => {
 describe("DELETE /api/app/posts/:id", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerifyPostFileKeys.mockResolvedValue({ ok: true, data: undefined });
-		mockSyncPostFiles.mockResolvedValue({ ok: true, data: undefined });
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("allows author to delete their own post", async () => {
@@ -967,17 +761,7 @@ describe("DELETE /api/app/posts/:id", () => {
 	});
 
 	it("allows admin to delete any post", async () => {
-		mockVerify.mockResolvedValue({ userId: "u2", name: "Admin", role: "admin" });
-		mockFindUser.mockResolvedValue({
-			id: "u2",
-			name: "Admin",
-			role: "admin",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u2", name: "Admin", role: "admin" });
 		mockGetPost.mockResolvedValue(samplePost);
 		mockSoftDelete.mockResolvedValue({ ...samplePost, deletedAt: now });
 
@@ -992,17 +776,7 @@ describe("DELETE /api/app/posts/:id", () => {
 	});
 
 	it("returns 403 for non-author non-admin member", async () => {
-		mockVerify.mockResolvedValue({ userId: "u2", name: "Kasia", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u2",
-			name: "Kasia",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u2", name: "Kasia", role: "member" });
 		mockGetPost.mockResolvedValue(samplePost);
 
 		const api = createApi();
@@ -1030,7 +804,7 @@ describe("DELETE /api/app/posts/:id", () => {
 	});
 
 	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request("/api/app/posts/post-1", { method: "DELETE" }, env);
 
@@ -1041,19 +815,7 @@ describe("DELETE /api/app/posts/:id", () => {
 describe("DELETE /api/app/posts/:id/images/:imageId", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerifyPostFileKeys.mockResolvedValue({ ok: true, data: undefined });
-		mockSyncPostFiles.mockResolvedValue({ ok: true, data: undefined });
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("allows author to delete an image from their post", async () => {
@@ -1084,17 +846,7 @@ describe("DELETE /api/app/posts/:id/images/:imageId", () => {
 	});
 
 	it("returns 403 for non-author", async () => {
-		mockVerify.mockResolvedValue({ userId: "u2", name: "Kasia", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u2",
-			name: "Kasia",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u2", name: "Kasia", role: "member" });
 		mockGetPost.mockResolvedValue(samplePost);
 
 		const api = createApi();
@@ -1147,7 +899,7 @@ describe("DELETE /api/app/posts/:id/images/:imageId", () => {
 	});
 
 	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request("/api/app/posts/post-1/images/img-1", { method: "DELETE" }, env);
 
@@ -1160,19 +912,7 @@ describe("DELETE /api/app/posts/:id/images/:imageId", () => {
 describe("DELETE /api/app/posts/:id — kaskada albumów (#174)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerifyPostFileKeys.mockResolvedValue({ ok: true, data: undefined });
-		mockSyncPostFiles.mockResolvedValue({ ok: true, data: undefined });
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("removes the post's photos from all albums, other items stay", async () => {
@@ -1218,19 +958,7 @@ describe("DELETE /api/app/posts/:id — kaskada albumów (#174)", () => {
 describe("DELETE /api/app/posts/:id — kaskada YouTube (F3 #197)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerifyPostFileKeys.mockResolvedValue({ ok: true, data: undefined });
-		mockSyncPostFiles.mockResolvedValue({ ok: true, data: undefined });
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("fires one YouTube delete per video and still succeeds", async () => {
@@ -1286,17 +1014,7 @@ describe("POST /api/app/posts — ankieta (#241)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockCountToday.mockResolvedValue(0);
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	async function create(body: unknown, postEnv = env) {
@@ -1339,17 +1057,7 @@ describe("POST /api/app/posts — ankieta (#241)", () => {
 describe("PATCH /api/app/posts/:id — pole poll całkowicie ignorowane (#241)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("update z polem poll nie zmienia ankiety (i nawet nie waliduje jej kształtu)", async () => {
@@ -1379,17 +1087,7 @@ describe("PATCH /api/app/posts/:id — pole poll całkowicie ignorowane (#241)",
 describe("POST /api/app/posts/:id/poll/vote (#241)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	async function vote(body: unknown, pollEnv = env) {
@@ -1406,10 +1104,7 @@ describe("POST /api/app/posts/:id/poll/vote (#241)", () => {
 	}
 
 	it("głos → 200 z counts i myVoteIndex, bez id innych głosujących", async () => {
-		mockVoteOnPostPoll.mockResolvedValue({
-			ok: true,
-			data: { counts: [2, 1], myVoteIndex: 0 },
-		});
+		mockVoteOnPostPoll.mockResolvedValue({ counts: [2, 1], myVoteIndex: 0 });
 
 		const res = await vote({ optionIndex: 0 });
 
@@ -1434,33 +1129,19 @@ describe("POST /api/app/posts/:id/poll/vote (#241)", () => {
 	});
 
 	it("błąd domeny mapuje się na jej status (404 brak posta / 400 brak ankiety)", async () => {
-		mockVoteOnPostPoll.mockResolvedValue({
-			ok: false,
-			error: {
-				message: "Ten post nie ma ankiety",
-				code: "VALIDATION",
-				status: 400,
-				name: "AppError",
-			} as never,
-		});
+		mockVoteOnPostPoll.mockRejectedValueOnce(new AppError("Ten post nie ma ankiety", 400));
 		const res = await vote({ optionIndex: 0 });
 		expect(res.status).toBe(400);
+		const body = (await res.json()) as { error: string };
+		expect(body.error).toBe("Ten post nie ma ankiety");
 
-		mockVoteOnPostPoll.mockResolvedValue({
-			ok: false,
-			error: {
-				message: "Post nie istnieje",
-				code: "NOT_FOUND",
-				status: 404,
-				name: "AppError",
-			} as never,
-		});
+		mockVoteOnPostPoll.mockRejectedValueOnce(new AppError("Post nie istnieje", 404));
 		const res2 = await vote({ optionIndex: 0 });
 		expect(res2.status).toBe(404);
 	});
 
 	it("401 bez sesji", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const res = await vote({ optionIndex: 0 });
 		expect(res.status).toBe(401);
 	});
@@ -1474,17 +1155,7 @@ describe("POST/PATCH /api/app/posts — lokalizacja (#242)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockCountToday.mockResolvedValue(0);
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	async function create(body: unknown) {
@@ -1580,17 +1251,7 @@ describe("POST /api/app/posts — attach plików (#243)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockCountToday.mockResolvedValue(0);
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("create z plikami → head w R2 + attach po utworzeniu", async () => {
@@ -1633,15 +1294,9 @@ describe("POST /api/app/posts — attach plików (#243)", () => {
 
 	it("klucz nieznany (brak w R2) → 400", async () => {
 		const postEnv = { ...env, POST_FILES: { head: vi.fn(async () => null) } };
-		mockVerifyPostFileKeys.mockResolvedValue({
-			ok: false,
-			error: {
-				message: "Plik nie został znaleziony — spróbuj wysłać go ponownie",
-				code: "VALIDATION",
-				status: 400,
-				name: "AppError",
-			} as never,
-		});
+		mockVerifyPostFileKeys.mockRejectedValueOnce(
+			new AppError("Plik nie został znaleziony — spróbuj wysłać go ponownie", 400),
+		);
 		const api = createApi();
 		const res = await api.request(
 			"/api/app/posts",
@@ -1653,6 +1308,8 @@ describe("POST /api/app/posts — attach plików (#243)", () => {
 			postEnv,
 		);
 		expect(res.status).toBe(400);
+		const body = (await res.json()) as { error: string };
+		expect(body.error).toBe("Plik nie został znaleziony — spróbuj wysłać go ponownie");
 		expect(mockAttachPostFiles).not.toHaveBeenCalled();
 	});
 
@@ -1692,17 +1349,7 @@ describe("POST /api/app/posts — attach plików (#243)", () => {
 describe("GET /api/app/posts/:id/files/:fileId (#243)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	async function download(fileEnv = env) {
@@ -1716,7 +1363,7 @@ describe("GET /api/app/posts/:id/files/:fileId (#243)", () => {
 	}
 
 	it("401 bez sesji", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		mockGetPost.mockResolvedValue(samplePost);
 		const api = createApi();
 		const res = await api.request("/api/app/posts/post-1/files/file-1", {}, env);
@@ -1766,17 +1413,7 @@ describe("GET /api/app/posts/:id/files/:fileId (#243)", () => {
 describe("DELETE /api/app/posts/:id — cleanup plików (#243)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("usunięcie posta czyści pliki z bazy i R2", async () => {
@@ -1817,19 +1454,7 @@ describe("everything-post (#244)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockCountToday.mockResolvedValue(0);
-		mockVerifyPostFileKeys.mockResolvedValue({ ok: true, data: undefined });
-		mockSyncPostFiles.mockResolvedValue({ ok: true, data: undefined });
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("create ze zdjęciami + wideo + plikami + ankietą + lokalizacją w JEDNYM requeście → 201", async () => {

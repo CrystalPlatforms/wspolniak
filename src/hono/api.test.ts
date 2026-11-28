@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-vi.mock("@/db/identity/session", () => ({
-	verifySessionCookie: vi.fn(),
-	SESSION_COOKIE_NAME: "session",
-}));
-
 vi.mock("@/db/identity/queries", () => ({
-	findActiveUserById: vi.fn(),
+	resolveSessionUser: vi.fn(),
 }));
 
 vi.mock("@/db/push-subscriptions/queries", () => ({

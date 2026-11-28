@@ -1,13 +1,14 @@
 {
 	"$schema": "https://unpkg.com/knip@5/schema.json",
 	"entry": [
-		"src/start.tsx",
+		"src/scheduled.ts",
 		"src/routes/**/*.{ts,tsx}",
+		"src/test/cloudflare-workers-stub.ts",
 		"taze.config.ts",
 		"drizzle-dev.config.ts",
 		"drizzle-production.config.ts",
 		"public/sw.js"
 	],
-	"ignoreDependencies": ["@radix-ui/react-dialog", "cloudflare", "web-vitals"],
-	"ignore": ["src/components/ui/**", "src/core/errors.ts", "src/db/**"]
+	"ignoreDependencies": ["cloudflare"],
+	"ignore": ["src/components/ui/**"]
 }

@@ -1,26 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-export type ErrorCode = "VALIDATION" | "NOT_FOUND" | "CONFLICT" | "UNAUTHORIZED" | "INTERNAL";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 
+/**
+ * Błąd przewidziany przez system (walidacja, brak zasobu, brak uprawnień, limit).
+ * Usługi i endpointy go rzucają; na odpowiedź HTTP zamienia go w jednym miejscu
+ * `createHono()` (hono/factory.ts). `details` trafia do ciała odpowiedzi bez zmian.
+ */
 export class AppError extends Error {
 	constructor(
 		message: string,
-		public code: ErrorCode,
-		public status: number = 500,
-		public field?: string,
+		public status: ContentfulStatusCode,
+		public details?: unknown,
 	) {
 		super(message);
 		this.name = "AppError";
 	}
-}
-
-export type Result<T> = { ok: true; data: T } | { ok: false; error: AppError };
-
-export function isUniqueViolation(error: unknown): boolean {
-	if (!(error instanceof Error)) return false;
-	const cause = error.cause;
-	if (cause instanceof Error) {
-		const pgCode = (cause as Error & { code?: string }).code;
-		if (pgCode === "23505") return true;
-	}
-	return false;
 }

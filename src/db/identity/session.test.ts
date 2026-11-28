@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { createSessionCookie, SESSION_COOKIE_NAME, verifySessionCookie } from "./session";
+import {
+	createSessionCookie,
+	SESSION_COOKIE_NAME,
+	SESSION_TTL_SECONDS,
+	sessionCookieOptions,
+	verifySessionCookie,
+} from "./session";
 
 const SECRET = "test-secret-at-least-32-characters-long";
 
@@ -7,7 +13,7 @@ const testUser = {
 	id: "user-1",
 	name: "Tomek",
 	role: "admin",
-};
+} as const;
 
 describe("session cookie", () => {
 	describe("round-trip", () => {
@@ -60,6 +66,23 @@ describe("session cookie", () => {
 	describe("SESSION_COOKIE_NAME", () => {
 		it("is 'session'", () => {
 			expect(SESSION_COOKIE_NAME).toBe("session");
+		});
+	});
+
+	describe("sessionCookieOptions", () => {
+		it("mirrors the signature lifetime and the browser cookie lifetime", () => {
+			expect(sessionCookieOptions(false)).toEqual({
+				httpOnly: true,
+				secure: false,
+				sameSite: "Lax",
+				path: "/",
+				maxAge: SESSION_TTL_SECONDS,
+			});
+		});
+
+		it("passes the request protocol through as the Secure attribute", () => {
+			expect(sessionCookieOptions(true).secure).toBe(true);
+			expect(sessionCookieOptions(false).secure).toBe(false);
 		});
 	});
 });

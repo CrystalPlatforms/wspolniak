@@ -14,18 +14,16 @@
 
 import { runCalendarJob } from "../src/calendar/job";
 import { addDaysPoland, polandCalendarDate } from "../src/calendar/timezone";
-import { initDatabase } from "../src/db/setup";
+import { initDatabaseFromEnv } from "../src/db/setup";
 
-const host = process.env.DATABASE_HOST;
-const username = process.env.DATABASE_USERNAME;
-const password = process.env.DATABASE_PASSWORD;
+const { DATABASE_HOST, DATABASE_USERNAME, DATABASE_PASSWORD } = process.env;
 
-if (!host || !username || !password) {
+if (!DATABASE_HOST || !DATABASE_USERNAME || !DATABASE_PASSWORD) {
 	console.error("Brak DATABASE_HOST / DATABASE_USERNAME / DATABASE_PASSWORD (sprawdź .dev.vars)");
 	process.exit(1);
 }
 
-initDatabase({ host, username, password });
+initDatabaseFromEnv(process.env);
 
 const now = process.env.JOB_DATE ? new Date(process.env.JOB_DATE) : new Date();
 const today = polandCalendarDate(now);

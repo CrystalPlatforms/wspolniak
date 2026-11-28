@@ -1,31 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Hono } from "hono";
-
-vi.mock("@/db/identity/session", () => ({
-	verifySessionCookie: vi.fn(),
-	SESSION_COOKIE_NAME: "session",
-}));
+import { listCalendarEvents } from "@/db/calendar";
+import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
+import calendarAppEndpoint from "./calendar-app";
 
 vi.mock("@/db/identity/queries", () => ({
-	findActiveUserById: vi.fn(),
+	resolveSessionUser: vi.fn(),
 }));
 
 vi.mock("@/db/calendar", () => ({
 	listCalendarEvents: vi.fn(),
 }));
 
-import { listCalendarEvents } from "@/db/calendar";
-import { findActiveUserById } from "@/db/identity/queries";
-import { verifySessionCookie } from "@/db/identity/session";
-import calendarAppEndpoint from "./calendar-app";
-
 /**
  * Założenia (#163 Kalendarz v2): GET /api/app/calendar dostępny dla każdego
  * zalogowanego członka (widok kalendarza), CRUD zostaje wyłącznie adminowy
  * na /api/admin/calendar. Tu istnieje TYLKO GET — mutacje 404.
  */
-const mockVerify = vi.mocked(verifySessionCookie);
-const mockFindUser = vi.mocked(findActiveUserById);
 const mockList = vi.mocked(listCalendarEvents);
 
 function createApi() {
@@ -36,22 +27,11 @@ function createApi() {
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	mockVerify.mockResolvedValue({ userId: "u2", name: "Kasia", role: "member" });
-	mockFindUser.mockResolvedValue({
-		id: "u2",
-		name: "Kasia",
-		role: "member",
-		tokenHash: "hash",
-		deletedAt: null,
-		createdAt: new Date(),
-		aiOptIn: false,
-		aiBlocked: false,
-	});
+	mockSessionUser({ userId: "u2", name: "Kasia", role: "member" });
 });
 
 describe("GET /api/app/calendar", () => {
 	it("returns the events for a regular member", async () => {
-		const now = new Date();
 		mockList.mockResolvedValue([
 			{
 				id: "e1",
@@ -59,14 +39,14 @@ describe("GET /api/app/calendar", () => {
 				description: null,
 				day: 15,
 				month: 3,
-				createdAt: now,
-				updatedAt: now,
+				createdAt: new Date(),
+				updatedAt: new Date(),
 			},
 		]);
 
 		const res = await createApi().request(
 			"/api/app/calendar",
-			{ headers: { Cookie: "session=valid-jwt" } },
+			{ headers: { Cookie: SESSION_COOKIE } },
 			{ SESSION_SECRET: "secret" },
 		);
 
@@ -78,7 +58,7 @@ describe("GET /api/app/calendar", () => {
 	});
 
 	it("returns 401 without a session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 
 		const res = await createApi().request("/api/app/calendar", {}, { SESSION_SECRET: "secret" });
 
@@ -93,7 +73,7 @@ describe("mutacje poza GET", () => {
 			"/api/app/calendar",
 			{
 				method: "POST",
-				headers: { Cookie: "session=valid-jwt", "Content-Type": "application/json" },
+				headers: { Cookie: SESSION_COOKIE, "Content-Type": "application/json" },
 				body: JSON.stringify({ title: "X", day: 1, month: 1 }),
 			},
 			{ SESSION_SECRET: "secret" },

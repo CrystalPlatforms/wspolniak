@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Hono } from "hono";
 
-vi.mock("@/db/identity/session", () => ({
-	verifySessionCookie: vi.fn(),
-	SESSION_COOKIE_NAME: "session",
-}));
-
 vi.mock("@/db/identity/queries", () => ({
-	findActiveUserById: vi.fn(),
+	resolveSessionUser: vi.fn(),
 }));
 
 vi.mock("@/db/albums", async (importOriginal) => {
@@ -27,6 +22,7 @@ vi.mock("@/db/albums", async (importOriginal) => {
 	};
 });
 
+import { AppError } from "@/core/errors";
 import {
 	addAlbumItems,
 	createAlbum,
@@ -35,22 +31,24 @@ import {
 	getNewestAlbumCreatedAt,
 	listAddableAlbums,
 	listAlbums,
+	MAX_ALBUM_ITEMS,
 	removeAlbumItem,
 	renameAlbum,
 	setAlbumCover,
 } from "@/db/albums";
-import { findActiveUserById } from "@/db/identity/queries";
-import { verifySessionCookie } from "@/db/identity/session";
-import { deleteCfImages } from "@/images/client";
+import { deleteCfImages } from "@/images/cloudflare";
+import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
 import albumsEndpoint from "./albums";
 
 vi.mock("@/images/client", () => ({
-	deleteCfImages: vi.fn(),
 	getImageUrl: vi.fn(),
 }));
 
-const mockVerify = vi.mocked(verifySessionCookie);
-const mockFindUser = vi.mocked(findActiveUserById);
+vi.mock("@/images/cloudflare", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/images/cloudflare")>()),
+	deleteCfImages: vi.fn(),
+}));
+
 const mockCreateAlbum = vi.mocked(createAlbum);
 const mockListAlbums = vi.mocked(listAlbums);
 const mockGetAlbumById = vi.mocked(getAlbumById);
@@ -71,43 +69,31 @@ function createApi() {
 	return api;
 }
 
-const env = { SESSION_SECRET: "secret", CLOUDFLARE_IMAGES_ACCOUNT_HASH: "hash-1" };
+const env = {
+	SESSION_SECRET: "secret",
+	CLOUDFLARE_IMAGES_ACCOUNT_HASH: "hash-1",
+	CLOUDFLARE_ACCOUNT_ID: "account-1",
+	CLOUDFLARE_IMAGES_API_TOKEN: "token-1",
+};
 
 function authedRequest(init?: RequestInit) {
 	return {
 		...init,
-		headers: { Cookie: "session=valid-jwt", ...init?.headers },
+		headers: { Cookie: SESSION_COOKIE, ...init?.headers },
 	};
 }
 
 const now = new Date();
 
+const MEMBER = { userId: "u1", name: "Tomek", role: "member" as const };
+const ADMIN = { userId: "u1", name: "Tomek", role: "admin" as const };
+
 function authedUser() {
-	mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-	mockFindUser.mockResolvedValue({
-		id: "u1",
-		name: "Tomek",
-		role: "member",
-		tokenHash: "hash",
-		deletedAt: null,
-		createdAt: now,
-		aiOptIn: false,
-		aiBlocked: false,
-	});
+	mockSessionUser(MEMBER);
 }
 
 function adminUser() {
-	mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "admin" });
-	mockFindUser.mockResolvedValue({
-		id: "u1",
-		name: "Tomek",
-		role: "admin",
-		tokenHash: "hash",
-		deletedAt: null,
-		createdAt: now,
-		aiOptIn: false,
-		aiBlocked: false,
-	});
+	mockSessionUser(ADMIN);
 }
 
 describe("POST /api/app/albums", () => {
@@ -206,7 +192,7 @@ describe("POST /api/app/albums", () => {
 	});
 
 	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request(
 			"/api/app/albums",
@@ -327,7 +313,7 @@ describe("GET /api/app/albums/:id", () => {
 	});
 
 	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request("/api/app/albums/album-1", {}, env);
 
@@ -591,6 +577,10 @@ describe("PATCH /api/app/albums/:id", () => {
 
 		expect(res.status).toBe(200);
 		expect(mockRenameAlbum).toHaveBeenCalledWith("album-1", "Chorwacja");
+		const json = (await res.json()) as { data: { id: string; title: string } };
+		expect(json.data).toEqual({ id: "album-1", title: "Chorwacja" });
+		// Odpowiedź zbudowana z już pobranego albumu — bez drugiego odczytu z bazy.
+		expect(mockGetAlbumById).toHaveBeenCalledTimes(1);
 	});
 
 	it("sets the cover to a photo item of this album", async () => {
@@ -616,6 +606,9 @@ describe("PATCH /api/app/albums/:id", () => {
 
 		expect(res.status).toBe(200);
 		expect(mockSetAlbumCover).toHaveBeenCalledWith("album-1", "item-1");
+		// Sama okładka nie zmienia tytułu — wraca tytuł z albumu.
+		const json = (await res.json()) as { data: { title: string } };
+		expect(json.data.title).toBe("Wakacje");
 	});
 
 	it("rejects a video cover with 400", async () => {
@@ -789,6 +782,10 @@ describe("DELETE /api/app/albums/:id", () => {
 		expect(res.status).toBe(200);
 		// CF najpierw, dopiero potem baza (wzorzec z usuwania wideo: YT → Neon).
 		expect(mockDeleteCfImages).toHaveBeenCalledTimes(1);
+		expect(mockDeleteCfImages).toHaveBeenCalledWith(
+			{ accountId: "account-1", apiToken: "token-1" },
+			["cf-own-1"],
+		);
 		expect(mockDeleteCfImages.mock.invocationCallOrder[0]).toBeLessThan(
 			mockDeleteAlbum.mock.invocationCallOrder[0],
 		);
@@ -958,9 +955,8 @@ describe("POST /api/app/albums/:id/items — limit 500 (#173)", () => {
 	});
 
 	it("maps the domain cap error to 400 with the domain message", async () => {
-		const { AppError } = await import("@/core/errors");
 		mockAddAlbumItems.mockRejectedValue(
-			new AppError("Limit albumu to 500 elementów", "VALIDATION", 400),
+			new AppError(`Limit albumu to ${MAX_ALBUM_ITEMS} elementów`, 400),
 		);
 
 		const api = createApi();
@@ -1071,37 +1067,20 @@ describe("GET /api/app/albums/:id/photos.zip (F6 #175)", () => {
 	});
 });
 
-describe("GET /api/app/albums/:id/videos.html (F6 #175 → Video v2 #194)", () => {
-	// Video v2: biblioteka zniknęła, album_items kind=video czyści migracja —
-	// endpoint zawsze widzi zero wideo i zwraca 404 (zostaje dla starych klientów).
+// Video v2 (#194): endpoint videos.html zniknął — UI nigdy nie buduje tego URL
+// (item.video jest zawsze null), więc trasa nie jest już rejestrowana.
+describe("GET /api/app/albums/:id/videos.html — usunięty (#194)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		authedUser();
 	});
 
-	it("returns 404 — wideo z biblioteki już nie istnieją po Video v2 (#194)", async () => {
-		mockGetAlbumById.mockResolvedValue({
-			id: "album-2",
-			creatorId: "u1",
-			title: "Chorwacja",
-			coverItemId: null,
-			createdAt: now,
-			items: [
-				{
-					id: "i1",
-					albumId: "album-2",
-					kind: "video",
-					ref: "v1",
-					createdAt: now,
-					video: null,
-				},
-			],
-		});
-
+	it("zwraca 404 z domyślnego not-found Hono, bez odczytu albumu", async () => {
 		const api = createApi();
 		const res = await api.request("/api/app/albums/album-2/videos.html", authedRequest(), env);
 
 		expect(res.status).toBe(404);
+		expect(mockGetAlbumById).not.toHaveBeenCalled();
 	});
 });
 

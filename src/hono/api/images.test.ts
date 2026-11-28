@@ -1,32 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Hono } from "hono";
-
-vi.mock("@/db/identity/session", () => ({
-	verifySessionCookie: vi.fn(),
-	SESSION_COOKIE_NAME: "session",
-}));
+import { createDirectUploadUrlBatch } from "@/images/cloudflare";
+import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
+import imagesEndpoint from "./images";
 
 vi.mock("@/db/identity/queries", () => ({
-	findActiveUserById: vi.fn(),
+	resolveSessionUser: vi.fn(),
 }));
 
 vi.mock("@/images/client", () => ({
-	createDirectUploadUrl: vi.fn(),
-	createDirectUploadUrlBatch: vi.fn(),
 	getImageUrl: vi.fn(
 		(cfg: { cfImageId: string }) => `https://imagedelivery.test/${cfg.cfImageId}/public`,
 	),
 }));
 
-import { findActiveUserById } from "@/db/identity/queries";
-import { verifySessionCookie } from "@/db/identity/session";
-import { createDirectUploadUrl, createDirectUploadUrlBatch } from "@/images/client";
-import imagesEndpoint from "./images";
+vi.mock("@/images/cloudflare", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@/images/cloudflare")>();
+	return { ...actual, createDirectUploadUrlBatch: vi.fn() };
+});
 
-const mockVerify = vi.mocked(verifySessionCookie);
-const mockFindUser = vi.mocked(findActiveUserById);
-const mockCreateUpload = vi.mocked(createDirectUploadUrl);
 const mockCreateUploadBatch = vi.mocked(createDirectUploadUrlBatch);
+
+const env = {
+	SESSION_SECRET: "secret",
+	CLOUDFLARE_ACCOUNT_ID: "acc-1",
+	CLOUDFLARE_IMAGES_API_TOKEN: "token-1",
+	CLOUDFLARE_IMAGES_ACCOUNT_HASH: "hash-1",
+};
+
+const credentials = { accountId: "acc-1", apiToken: "token-1" };
 
 function createApi() {
 	const api = new Hono<{
@@ -41,59 +43,21 @@ function createApi() {
 	return api;
 }
 
-const env = {
-	SESSION_SECRET: "secret",
-	CLOUDFLARE_ACCOUNT_ID: "acc-1",
-	CLOUDFLARE_IMAGES_API_TOKEN: "token-1",
-	CLOUDFLARE_IMAGES_ACCOUNT_HASH: "hash-1",
-};
-
 function authMember() {
-	mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-	mockFindUser.mockResolvedValue({
-		id: "u1",
-		name: "Tomek",
-		role: "member",
-		tokenHash: "hash",
-		deletedAt: null,
-		createdAt: new Date(),
-		aiOptIn: false,
-		aiBlocked: false,
-	});
+	mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 }
 
-describe("POST /api/app/images/upload-url", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("returns upload URL for authenticated user", async () => {
-		authMember();
-		mockCreateUpload.mockResolvedValue({
-			cfImageId: "cf-img-123",
-			uploadURL: "https://upload.imagedelivery.net/abc/cf-img-123",
-		});
-
-		const api = createApi();
-		const res = await api.request(
-			"/api/app/images/upload-url",
-			{ method: "POST", headers: { Cookie: "session=valid-jwt" } },
-			env,
-		);
-
-		expect(res.status).toBe(200);
-		const body = (await res.json()) as { data: { cfImageId: string; uploadURL: string } };
-		expect(body.data.cfImageId).toBe("cf-img-123");
-		expect(body.data.uploadURL).toBe("https://upload.imagedelivery.net/abc/cf-img-123");
-	});
-
-	it("returns 401 without session", async () => {
-		const api = createApi();
-		const res = await api.request("/api/app/images/upload-url", { method: "POST" }, env);
-
-		expect(res.status).toBe(401);
-	});
-});
+function postCount(payload: unknown, body?: string) {
+	return createApi().request(
+		"/api/app/images/upload-urls",
+		{
+			method: "POST",
+			headers: { Cookie: SESSION_COOKIE, "Content-Type": "application/json" },
+			body: body ?? JSON.stringify(payload),
+		},
+		env,
+	);
+}
 
 describe("POST /api/app/images/upload-urls (batch)", () => {
 	beforeEach(() => {
@@ -107,101 +71,68 @@ describe("POST /api/app/images/upload-urls (batch)", () => {
 			{ cfImageId: "cf-2", uploadURL: "https://upload/cf-2" },
 		]);
 
-		const api = createApi();
-		const res = await api.request(
-			"/api/app/images/upload-urls",
-			{
-				method: "POST",
-				headers: { Cookie: "session=valid-jwt", "Content-Type": "application/json" },
-				body: JSON.stringify({ count: 2 }),
-			},
-			env,
-		);
+		const res = await postCount({ count: 2 });
 
 		expect(res.status).toBe(200);
-		expect(mockCreateUploadBatch).toHaveBeenCalledWith(
-			{ accountId: "acc-1", apiToken: "token-1" },
-			2,
-		);
+		expect(mockCreateUploadBatch).toHaveBeenCalledWith(credentials, 2);
 		const body = (await res.json()) as {
 			data: { cfImageId: string; uploadURL: string }[];
 		};
-		expect(body.data).toHaveLength(2);
-		expect(body.data[0]?.cfImageId).toBe("cf-1");
-		expect(body.data[1]?.cfImageId).toBe("cf-2");
+		expect(body.data).toEqual([
+			{ cfImageId: "cf-1", uploadURL: "https://upload/cf-1" },
+			{ cfImageId: "cf-2", uploadURL: "https://upload/cf-2" },
+		]);
 	});
 
 	it("returns empty data array for count 0", async () => {
 		authMember();
 		mockCreateUploadBatch.mockResolvedValue([]);
 
-		const api = createApi();
-		const res = await api.request(
-			"/api/app/images/upload-urls",
-			{
-				method: "POST",
-				headers: { Cookie: "session=valid-jwt", "Content-Type": "application/json" },
-				body: JSON.stringify({ count: 0 }),
-			},
-			env,
-		);
+		const res = await postCount({ count: 0 });
 
 		expect(res.status).toBe(200);
-		expect(mockCreateUploadBatch).toHaveBeenCalledWith(
-			{ accountId: "acc-1", apiToken: "token-1" },
-			0,
-		);
+		expect(mockCreateUploadBatch).toHaveBeenCalledWith(credentials, 0);
 		const body = (await res.json()) as { data: unknown[] };
 		expect(body.data).toEqual([]);
 	});
 
+	const invalidBodies: [string, unknown, string?][] = [
+		["negative count", { count: -1 }],
+		["missing count", {}],
+		["non-integer count", { count: 1.5 }],
+		["malformed JSON", undefined, "{not json"],
+	];
+
+	it.each(
+		invalidBodies,
+	)("returns 400 { error: 'Invalid count' } for %s", async (_label, payload, body) => {
+		authMember();
+
+		const res = await postCount(payload, body);
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: "Invalid count" });
+		expect(mockCreateUploadBatch).not.toHaveBeenCalled();
+	});
+
 	it("returns 401 without session", async () => {
-		const api = createApi();
-		const res = await api.request(
-			"/api/app/images/upload-urls",
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ count: 2 }),
-			},
-			env,
-		);
+		mockSessionUser(null);
+
+		const res = await postCount({ count: 2 });
 
 		expect(res.status).toBe(401);
 	});
 
-	it("returns 400 for negative count", async () => {
+	it("POST /upload-url (single) no longer exists", async () => {
 		authMember();
-		const api = createApi();
-		const res = await api.request(
-			"/api/app/images/upload-urls",
-			{
-				method: "POST",
-				headers: { Cookie: "session=valid-jwt", "Content-Type": "application/json" },
-				body: JSON.stringify({ count: -1 }),
-			},
+
+		const res = await createApi().request(
+			"/api/app/images/upload-url",
+			{ method: "POST", headers: { Cookie: SESSION_COOKIE } },
 			env,
 		);
 
-		expect(res.status).toBe(400);
-		expect(mockCreateUploadBatch).not.toHaveBeenCalled();
-	});
-
-	it("returns 400 when count is missing", async () => {
-		authMember();
-		const api = createApi();
-		const res = await api.request(
-			"/api/app/images/upload-urls",
-			{
-				method: "POST",
-				headers: { Cookie: "session=valid-jwt", "Content-Type": "application/json" },
-				body: JSON.stringify({}),
-			},
-			env,
-		);
-
-		expect(res.status).toBe(400);
-		expect(mockCreateUploadBatch).not.toHaveBeenCalled();
+		expect(res.status).toBe(404);
 	});
 });
 
@@ -221,7 +152,7 @@ describe("GET /api/app/images/:cfImageId/download (#225)", () => {
 		const api = createApi();
 		const res = await api.request(
 			"/api/app/images/cf-9/download?name=wakacje.jpg",
-			{ headers: { Cookie: "session=valid-jwt" } },
+			{ headers: { Cookie: SESSION_COOKIE } },
 			env,
 		);
 
@@ -234,6 +165,7 @@ describe("GET /api/app/images/:cfImageId/download (#225)", () => {
 	});
 
 	it("returns 401 without session", async () => {
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request("/api/app/images/cf-9/download", {}, env);
 
@@ -246,11 +178,24 @@ describe("GET /api/app/images/:cfImageId/download (#225)", () => {
 		const api = createApi();
 		const res = await api.request(
 			"/api/app/images/missing/download",
-			{ headers: { Cookie: "session=valid-jwt" } },
+			{ headers: { Cookie: SESSION_COOKIE } },
 			env,
 		);
 
 		expect(res.status).toBe(404);
+	});
+
+	it("zwraca 502 gdy Cloudflare odpada innym błędem", async () => {
+		authMember();
+		stubUpstream("boom", { status: 500 });
+		const api = createApi();
+		const res = await api.request(
+			"/api/app/images/cf-9/download",
+			{ headers: { Cookie: SESSION_COOKIE } },
+			env,
+		);
+
+		expect(res.status).toBe(502);
 	});
 
 	it("sanityzuje nazwę z query (cudzysłowy i znaki kontrolne nie wchodzą do nagłówka)", async () => {
@@ -259,7 +204,7 @@ describe("GET /api/app/images/:cfImageId/download (#225)", () => {
 		const api = createApi();
 		const res = await api.request(
 			`/api/app/images/cf-9/download?name=${encodeURIComponent('w"ak\r\nacje.jpg')}`,
-			{ headers: { Cookie: "session=valid-jwt" } },
+			{ headers: { Cookie: SESSION_COOKIE } },
 			env,
 		);
 

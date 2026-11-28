@@ -11,7 +11,7 @@ import { putPendingFiles } from "./waiting-room";
  */
 
 /** Metadane jednego udostępnionego pliku — kontrakt z {@link WspolniakBridge}. */
-export interface PendingBridgeFile {
+interface PendingBridgeFile {
 	url: string;
 	name: string;
 	size: number;

@@ -8,27 +8,19 @@ import {
 	listBookmarksForUser,
 } from "@/db/bookmarks";
 import { getPostById, listPostsByIds } from "@/db/posts/queries";
-import { createHono } from "@/hono/factory";
-import { authMiddleware } from "@/hono/middleware/auth";
+import { createAuthedApi } from "@/hono/factory";
+import { orNotFound, parseJson } from "@/hono/http";
 
-const bookmarksEndpoint = createHono();
-
-bookmarksEndpoint.use("*", authMiddleware());
+const bookmarksEndpoint = createAuthedApi();
 
 // POST /bookmarks — zapisz posta do Biblioteki (idempotentny).
 bookmarksEndpoint.post("/", async (c) => {
 	const user = c.get("user");
-	const parsed = createBookmarkSchema.safeParse(await c.req.json());
-	if (!parsed.success) {
-		return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
-	}
+	const data = await parseJson(c, createBookmarkSchema);
 
-	const post = await getPostById(parsed.data.postId);
-	if (!post) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	await orNotFound(getPostById(data.postId));
 
-	await createBookmark({ userId: user.userId, postId: parsed.data.postId });
+	await createBookmark({ userId: user.userId, postId: data.postId });
 	return c.json({ data: { saved: true } }, 201);
 });
 
@@ -37,10 +29,7 @@ bookmarksEndpoint.delete("/:postId", async (c) => {
 	const user = c.get("user");
 	const postId = c.req.param("postId");
 
-	const deleted = await deleteBookmark(user.userId, postId);
-	if (!deleted) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	await orNotFound(deleteBookmark(user.userId, postId));
 	return c.json({ data: { saved: false } });
 });
 

@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { eq } from "drizzle-orm";
-import { AppError } from "@/core/errors";
 import { getDb } from "@/db/setup";
+import type { MaintenanceUpdate } from "./schema";
 import { instanceConfig } from "./table";
 
-// #166 — kod dostępu /share. Rewizja usera (2026-08-24): kody wyłącznie
-// cyfrowe, 4–20 znaków (rodzina wpisuje krótkie kody; osłoną przed brute-force
-// pozostaje rate limit 5/min/IP na API share).
-const SHARE_CODE_PATTERN = /^\d{4,20}$/;
+export type { MaintenanceUpdate } from "./schema";
 
 export async function getShareCode(): Promise<string | null> {
 	const rows = await getDb()
@@ -18,17 +15,8 @@ export async function getShareCode(): Promise<string | null> {
 }
 
 export async function setShareCode(code: string): Promise<void> {
-	const trimmed = code.trim();
-	if (!SHARE_CODE_PATTERN.test(trimmed)) {
-		throw new AppError("Share code must be 4-20 digits", "VALIDATION", 400);
-	}
-	const rows = await getDb().select({ id: instanceConfig.id }).from(instanceConfig).limit(1);
-	const row = rows[0];
-	if (!row) throw new Error("setShareCode: no instance_config row");
-	await getDb()
-		.update(instanceConfig)
-		.set({ shareCode: trimmed })
-		.where(eq(instanceConfig.id, row.id));
+	const id = await getInstanceConfigId();
+	await getDb().update(instanceConfig).set({ shareCode: code }).where(eq(instanceConfig.id, id));
 }
 
 export async function isSetupCompleted(): Promise<boolean> {
@@ -62,13 +50,6 @@ export interface MaintenanceConfig {
 	message: string;
 	subtitle: string;
 	icon: string;
-}
-
-export interface MaintenanceUpdate {
-	enabled?: boolean;
-	message?: string;
-	subtitle?: string;
-	icon?: string;
 }
 
 const MAINTENANCE_CACHE_TTL_MS = 60_000;

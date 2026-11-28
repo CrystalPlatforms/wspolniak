@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Loader } from "@/components/ui/loader";
 
 /** Członek rodziny z `GET /api/admin/members` (wiersz panelu admina). */
-export interface Member {
+interface Member {
 	id: string;
 	name: string;
 	role: string;

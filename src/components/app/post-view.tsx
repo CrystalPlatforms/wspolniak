@@ -34,7 +34,6 @@ import { VideoPosterButton } from "./video-poster-button";
 // NIE czekają na zdjęcia: tekst gotowy od razu, komentarze na swój fetch,
 // fotosy (etap nieużywany bezpośrednio — zdjęcia fade'ują per-obraz) na końcu.
 export const POST_VIEW_STAGES = ["text", "comments", "photos"] as const;
-export type PostViewStage = (typeof POST_VIEW_STAGES)[number];
 
 interface PostImage {
 	id: string;

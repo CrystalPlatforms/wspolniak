@@ -4,7 +4,6 @@ export {
 	countPinnedPosts,
 	listPinnedPostIds,
 	MAX_PINNED_POSTS,
-	PinnedLimitError,
 	pinPost,
 	unpinPost,
 } from "./queries";

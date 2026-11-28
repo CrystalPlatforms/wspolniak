@@ -2,11 +2,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
-/**
- * Pobiera jedną stronę feedu po stronie serwera (SSR + RPC).
- * Wykorzystywane przez loader routy feedu (preload do HTML) oraz przez fetchNextPage na kliencie.
- * Import @/core/feed (drizzle) wewnątrz handlera — stub klienta bez Neonu (issue #239).
- */
+/** Jedna strona feedu po stronie serwera: loader trasy (SSR) i fetchNextPage na kliencie. */
 export const getFeedPage = createServerFn({ method: "GET" })
 	.validator(
 		z.object({
@@ -17,9 +13,8 @@ export const getFeedPage = createServerFn({ method: "GET" })
 		const [{ env }, { assembleFeedPage }, { getSessionUser }] = await Promise.all([
 			import("cloudflare:workers"),
 			import("@/core/feed"),
-			import("@/core/middleware/auth"),
+			import("@/core/session"),
 		]);
-		// Widz zasila „mój głos" w ankietach (#241) — bez sesji liczniki i tak widać.
 		const session = await getSessionUser(env.SESSION_SECRET);
 		return assembleFeedPage({
 			cursor: data.cursor,

@@ -3,7 +3,9 @@ import { z } from "zod";
 
 /** Limity załączników postów (#243): 5 plików × 19 MB, wideo wykluczone (PRD #240). */
 export const MAX_POST_FILES = 5;
-export const MAX_POST_FILE_BYTES = 19 * 1024 * 1024;
+export const MAX_POST_FILE_MB = 19;
+export const MAX_POST_FILE_BYTES = MAX_POST_FILE_MB * 1024 * 1024;
+export const MAX_POST_FILE_NAME_LENGTH = 200;
 
 /** Klucz obiektu R2 = goły UUID (generujemy go sami — regex zamyka ścieżki i cudze klucze). */
 export const POST_FILE_KEY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -19,8 +21,15 @@ export const postFileMetaSchema = z
 			.string()
 			.trim()
 			.min(1, "Nazwa pliku nie może być pusta")
-			.max(200, "Nazwa pliku może mieć maksymalnie 200 znaków"),
-		size: z.number().int().positive().max(MAX_POST_FILE_BYTES, "Plik przekracza limit 19 MB"),
+			.max(
+				MAX_POST_FILE_NAME_LENGTH,
+				`Nazwa pliku może mieć maksymalnie ${MAX_POST_FILE_NAME_LENGTH} znaków`,
+			),
+		size: z
+			.number()
+			.int()
+			.positive()
+			.max(MAX_POST_FILE_BYTES, `Plik przekracza limit ${MAX_POST_FILE_MB} MB`),
 		mimeType: z
 			.string()
 			.min(1)

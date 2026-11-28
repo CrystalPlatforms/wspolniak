@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Założenia kontraktu API /share (#166):
+// Założenia kontraktu API /share (#166 + rewizja usera 2026-08-24):
 // - POST /verify: poprawny kod → lista AKTYWNYCH członków o roli "member"
-//   (admin nigdy nie trafia do listy); zły kod / kod nieustawiony → 401.
+//   (admin nigdy nie trafia do listy); zły kod / kod nieustawiony → 401;
+//   stały kod admina "1219" → isAdmin: true.
 // - POST /login: poprawny kod + memberId → redirectUrl /app/u/{token}
 //   (regeneracja tokenu); nieznany/usunięty członek → 404; rola ≠ member → 403
-//   (admin loguje się wyłącznie przez CLI — #29/#30).
-// - ŻADEN specjalny kod (np. dawne "1219") nie istnieje: traktowany jak zły.
+//   (admin loguje się wyłącznie kodem admina albo przez CLI — #29/#30).
 // - Rate limit 5/min/IP, osobne wiadra na /verify i /login (middleware realny,
 //   nie mockowany) — po wyczerpaniu 429 {error}.
 vi.mock("@/db/instance/queries", () => ({
@@ -23,6 +23,7 @@ import {
 	findActiveUserById,
 	listActiveMembers,
 	regenerateMemberToken,
+	type User,
 } from "@/db/identity/queries";
 import { getShareCode } from "@/db/instance/queries";
 import shareEndpoint from "./share";
@@ -40,6 +41,12 @@ function uniqueIp(): string {
 	return `10.0.0.${ipCounter}`;
 }
 
+function createApi() {
+	const api = new Hono().basePath("/api");
+	api.route("/share", shareEndpoint);
+	return api;
+}
+
 function postJson(path: string, payload: unknown, ip = uniqueIp()) {
 	return createApi().request(path, {
 		method: "POST",
@@ -48,13 +55,7 @@ function postJson(path: string, payload: unknown, ip = uniqueIp()) {
 	});
 }
 
-function createApi() {
-	const api = new Hono().basePath("/api");
-	api.route("/share", shareEndpoint);
-	return api;
-}
-
-const memberUser = {
+const memberUser: User = {
 	id: "u2",
 	name: "Kasia",
 	role: "member",
@@ -65,7 +66,7 @@ const memberUser = {
 	aiBlocked: false,
 };
 
-const adminUser = {
+const adminUser: User = {
 	id: "u1",
 	name: "Tomek",
 	role: "admin",
@@ -92,24 +93,32 @@ describe("POST /api/share/verify", () => {
 			members: { id: string; name: string }[];
 			isAdmin: boolean;
 		};
-		expect(body.members).toHaveLength(1);
-		expect(body.members[0]?.id).toBe("u2");
-		expect(body.members[0]?.name).toBe("Kasia");
+		expect(body.members).toEqual([{ id: "u2", name: "Kasia" }]);
 		expect(body.isAdmin).toBe(false);
 	});
 
-	it("returns 401 when code does not match", async () => {
+	it("returns 401 { error: 'Invalid code' } when code does not match", async () => {
 		mockGetShareCode.mockResolvedValue("4827");
 
 		const res = await postJson("/api/share/verify", { code: "9999" });
 
 		expect(res.status).toBe(401);
+		expect(await res.json()).toEqual({ error: "Invalid code" });
+	});
+
+	it("returns 401 when the body has no code", async () => {
+		mockGetShareCode.mockResolvedValue("4827");
+
+		const res = await postJson("/api/share/verify", {});
+
+		expect(res.status).toBe(401);
+		expect(await res.json()).toEqual({ error: "Invalid code" });
 	});
 
 	it("returns 401 when share code is not set (null)", async () => {
 		mockGetShareCode.mockResolvedValue(null);
 
-		const res = await postJson("/api/share/verify", { code: "4827" });
+		const res = await postJson("/api/share/verify", { code: "" });
 
 		expect(res.status).toBe(401);
 	});
@@ -122,6 +131,18 @@ describe("POST /api/share/verify", () => {
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as { isAdmin: boolean };
 		expect(body.isAdmin).toBe(true);
+	});
+
+	it("returns 400 'Validation failed' for a body that is not valid JSON", async () => {
+		const res = await createApi().request("/api/share/verify", {
+			method: "POST",
+			headers: { "Content-Type": "application/json", "x-forwarded-for": uniqueIp() },
+			body: "{not json",
+		});
+
+		expect(res.status).toBe(400);
+		const body = (await res.json()) as { error: string };
+		expect(body.error).toBe("Validation failed");
 	});
 });
 
@@ -152,13 +173,14 @@ describe("POST /api/share/login", () => {
 		expect(mockRegenerateMemberToken).toHaveBeenCalledWith("u1");
 	});
 
-	it("admin code returns 404 when no admin exists", async () => {
+	it("admin code returns 404 { error: 'Admin not found' } when no admin exists", async () => {
 		mockGetShareCode.mockResolvedValue("4827");
 		mockListActiveMembers.mockResolvedValue([memberUser]);
 
 		const res = await postJson("/api/share/login", { code: "1219", memberId: "" });
 
 		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual({ error: "Admin not found" });
 	});
 
 	it("returns 401 when code does not match (no token regeneration)", async () => {
@@ -167,6 +189,7 @@ describe("POST /api/share/login", () => {
 		const res = await postJson("/api/share/login", { code: "9999", memberId: "u2" });
 
 		expect(res.status).toBe(401);
+		expect(await res.json()).toEqual({ error: "Invalid code" });
 		expect(mockRegenerateMemberToken).not.toHaveBeenCalled();
 	});
 
@@ -177,6 +200,7 @@ describe("POST /api/share/login", () => {
 		const res = await postJson("/api/share/login", { code: "4827", memberId: "ghost" });
 
 		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual({ error: "Member not found" });
 	});
 
 	it("returns 403 for a non-member role (admin via CLI only)", async () => {
@@ -186,6 +210,7 @@ describe("POST /api/share/login", () => {
 		const res = await postJson("/api/share/login", { code: "4827", memberId: "u1" });
 
 		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Forbidden" });
 		expect(mockRegenerateMemberToken).not.toHaveBeenCalled();
 	});
 });

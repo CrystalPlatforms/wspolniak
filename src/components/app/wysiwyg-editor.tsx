@@ -30,7 +30,6 @@ interface WysiwygEditorProps {
 	onChange: (markdown: string) => void;
 	/** Reviza #187: lista wspomnień dodanych w edytorze (jak w MentionInput). */
 	onMentionsChange?: (mentions: Mention[]) => void;
-	placeholder?: string;
 }
 
 /**
@@ -100,14 +99,14 @@ function selectionInfo(root: HTMLElement | null): { before: string; rect: DOMRec
  * komponentu — re-rendery wrappera (ruchy dropdownu @mention) nie dotykają
  * ciężkiego edytora (reviza #187: zacięcia przy pisaniu).
  */
+const DESCRIPTION_PLACEHOLDER = "Co się wydarzyło?";
+
 const EditorPart = memo(function EditorPart({
 	markdown,
-	placeholder,
 	editorRef,
 	onChangeRef,
 }: {
 	markdown: string;
-	placeholder: string;
 	editorRef: React.Ref<MDXEditorMethods>;
 	onChangeRef: React.RefObject<(markdown: string) => void>;
 }) {
@@ -150,7 +149,7 @@ const EditorPart = memo(function EditorPart({
 			ref={editorRef}
 			markdown={markdown}
 			onChange={(md) => onChangeRef.current?.(md)}
-			placeholder={placeholder}
+			placeholder={DESCRIPTION_PLACEHOLDER}
 			plugins={plugins}
 			contentEditableClassName="min-h-36 px-3 py-2 text-foreground"
 		/>
@@ -172,12 +171,7 @@ const EditorPart = memo(function EditorPart({
  * Toolbar: cofnij/przywróć, styl/nagłówki, B/I, przekreślenie, listy, tabela,
  * link. Tokeny MDXEditora mapowane na motyw aplikacji (`.wspolniak-mdx`).
  */
-export default function WysiwygEditor({
-	value,
-	onChange,
-	onMentionsChange,
-	placeholder,
-}: WysiwygEditorProps) {
+export default function WysiwygEditor({ value, onChange, onMentionsChange }: WysiwygEditorProps) {
 	const editorRef = useRef<MDXEditorMethods>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
 	/**
@@ -320,7 +314,6 @@ export default function WysiwygEditor({
 		>
 			<EditorPart
 				markdown={initialMarkdown.current}
-				placeholder={placeholder ?? "Co się wydarzyło?"}
 				editorRef={editorRef}
 				onChangeRef={onChangeRef}
 			/>

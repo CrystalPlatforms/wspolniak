@@ -21,4 +21,13 @@ export {
 	setYoutubeConnection,
 	updateMaintenance,
 } from "./queries";
+export {
+	maintenanceUpdateSchema,
+	type ShareCodeRequest,
+	type ShareLoginRequest,
+	type ShareVerifyRequest,
+	shareCodeSchema,
+	shareLoginSchema,
+	shareVerifySchema,
+} from "./schema";
 export { instanceConfig } from "./table";

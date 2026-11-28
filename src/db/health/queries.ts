@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/setup";
-import type { DatabaseStatus } from "./schema";
+
+export type DatabaseStatus = "connected" | "disconnected";
 
 export async function checkDatabase(): Promise<DatabaseStatus> {
 	try {

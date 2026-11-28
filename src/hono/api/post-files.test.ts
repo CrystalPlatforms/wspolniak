@@ -10,13 +10,8 @@
 import { File as UndiciFile } from "node:buffer";
 import { Hono } from "hono";
 
-vi.mock("@/db/identity/session", () => ({
-	verifySessionCookie: vi.fn(),
-	SESSION_COOKIE_NAME: "session",
-}));
-
 vi.mock("@/db/identity/queries", () => ({
-	findActiveUserById: vi.fn(),
+	resolveSessionUser: vi.fn(),
 }));
 
 vi.mock("@/core/post-files", () => ({
@@ -25,13 +20,10 @@ vi.mock("@/core/post-files", () => ({
 		typeof value === "object" && value !== null && "arrayBuffer" in value && "name" in value,
 }));
 
+import { AppError } from "@/core/errors";
 import { uploadPostFile } from "@/core/post-files";
-import { findActiveUserById } from "@/db/identity/queries";
-import { verifySessionCookie } from "@/db/identity/session";
+import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
 import postFilesEndpoint from "./post-files";
-
-const mockVerify = vi.mocked(verifySessionCookie);
-const mockFindUser = vi.mocked(findActiveUserById);
 
 const mockUpload = vi.mocked(uploadPostFile);
 
@@ -48,7 +40,7 @@ const env = { SESSION_SECRET: "secret", POST_FILES: {} };
 function authedRequest(init?: RequestInit) {
 	return {
 		...init,
-		headers: { Cookie: "session=valid-jwt", ...init?.headers },
+		headers: { Cookie: SESSION_COOKIE, ...init?.headers },
 	};
 }
 
@@ -94,28 +86,15 @@ function uploadRequest(files: FakeUploadFile[]): RequestInit {
 describe("POST /api/app/post-files (#243)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("upload poprawnego pliku → obiekt w R2 + metadane z UUID kluczem", async () => {
 		mockUpload.mockResolvedValue({
-			ok: true,
-			data: {
-				key: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-				name: "notatka.txt",
-				size: 12,
-				mimeType: "text/plain",
-			},
+			key: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+			name: "notatka.txt",
+			size: 12,
+			mimeType: "text/plain",
 		});
 
 		const api = createApi();
@@ -137,16 +116,8 @@ describe("POST /api/app/post-files (#243)", () => {
 		expect(mockUpload).toHaveBeenCalledWith(env.POST_FILES, expect.any(File));
 	});
 
-	it(">19 MB → 400", async () => {
-		mockUpload.mockResolvedValue({
-			ok: false,
-			error: {
-				message: "Plik przekracza limit 19 MB",
-				code: "VALIDATION",
-				status: 400,
-				name: "AppError",
-			} as never,
-		});
+	it(">19 MB → 400 z komunikatem modułu storage", async () => {
+		mockUpload.mockRejectedValue(new AppError('Plik "duzy.bin" przekracza limit 19 MB', 400));
 
 		const api = createApi();
 		const res = await api.request(
@@ -158,18 +129,13 @@ describe("POST /api/app/post-files (#243)", () => {
 		);
 
 		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: 'Plik "duzy.bin" przekracza limit 19 MB' });
 	});
 
 	it("video/* → 400", async () => {
-		mockUpload.mockResolvedValue({
-			ok: false,
-			error: {
-				message: "Pliki wideo nie są obsługiwane",
-				code: "VALIDATION",
-				status: 400,
-				name: "AppError",
-			} as never,
-		});
+		mockUpload.mockRejectedValue(
+			new AppError('Plik "kotek.mp4" — pliki wideo nie są obsługiwane', 400),
+		);
 
 		const api = createApi();
 		const res = await api.request(
@@ -209,7 +175,7 @@ describe("POST /api/app/post-files (#243)", () => {
 	});
 
 	it("401 bez sesji", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request(
 			"/api/app/post-files",

@@ -3,7 +3,8 @@
 // fetcher, so tests mock only the system boundary (Google's API), never our
 // own modules.
 
-import { AppError, type ErrorCode } from "@/core/errors";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { AppError } from "@/core/errors";
 
 export interface YoutubeConfig {
 	clientId: string;
@@ -61,7 +62,7 @@ export async function exchangeCodeForTokens(
 		expires_in?: number;
 	};
 	if (!data.access_token || !data.refresh_token || data.expires_in === undefined) {
-		throw new AppError("YouTube: odpowiedź nie zawiera tokenu", "INTERNAL", 502);
+		throw new AppError("YouTube: odpowiedź nie zawiera tokenu", 502);
 	}
 	return {
 		accessToken: data.access_token,
@@ -90,7 +91,7 @@ export async function refreshAccessToken(
 
 	const data = (await res.json()) as { access_token?: string; expires_in?: number };
 	if (!data.access_token || data.expires_in === undefined) {
-		throw new AppError("YouTube: odpowiedź nie zawiera tokenu", "INTERNAL", 502);
+		throw new AppError("YouTube: odpowiedź nie zawiera tokenu", 502);
 	}
 	return { accessToken: data.access_token, expiresIn: data.expires_in };
 }
@@ -111,7 +112,7 @@ export async function fetchOwnChannel(
 	};
 	const channel = data.items?.[0];
 	if (!channel?.id || !channel.snippet?.title) {
-		throw new AppError("Konto YouTube nie ma skonfigurowanego kanału", "NOT_FOUND", 404);
+		throw new AppError("Konto YouTube nie ma skonfigurowanego kanału", 404);
 	}
 	return { id: channel.id, title: channel.snippet.title };
 }
@@ -148,11 +149,13 @@ export async function verifyState(
 
 // --- internals ------------------------------------------------------------
 
+/**
+ * Status 4xx z Google przechodzi jako nasz (admin widzi przyczynę w przekierowaniu
+ * OAuth); awaria po stronie Google nie jest błędem użytkownika, więc wychodzi jako 502.
+ */
 export function youtubeError(res: Response, action: string): AppError {
-	const status = res.status;
-	const code: ErrorCode =
-		status === 401 || status === 403 || status === 400 ? "UNAUTHORIZED" : "INTERNAL";
-	return new AppError(`YouTube: błąd podczas ${action}`, code, status);
+	const status = res.status >= 400 && res.status < 500 ? res.status : 502;
+	return new AppError(`YouTube: błąd podczas ${action}`, status as ContentfulStatusCode);
 }
 
 async function hmacBase64Url(message: string, secret: string): Promise<string> {

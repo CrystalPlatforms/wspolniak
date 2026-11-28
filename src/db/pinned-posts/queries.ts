@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { InferSelectModel } from "drizzle-orm";
 import { count, desc, eq } from "drizzle-orm";
+import { AppError } from "@/core/errors";
 import { getDb } from "@/db/setup";
 import { pinnedPosts } from "./table";
 
@@ -8,17 +9,10 @@ export type PinnedPost = InferSelectModel<typeof pinnedPosts>;
 
 export const MAX_PINNED_POSTS = 3;
 
-export class PinnedLimitError extends Error {
-	constructor() {
-		super("Osiągnięto limit przypiętych postów (3)");
-		this.name = "PinnedLimitError";
-	}
-}
-
 export async function pinPost(postId: string): Promise<PinnedPost> {
 	const currentCount = await countPinnedPosts();
 	if (currentCount >= MAX_PINNED_POSTS) {
-		throw new PinnedLimitError();
+		throw new AppError(`Osiągnięto limit przypiętych postów (${MAX_PINNED_POSTS})`, 422);
 	}
 	const db = getDb();
 	const rows = await db.insert(pinnedPosts).values({ id: crypto.randomUUID(), postId }).returning();
@@ -45,6 +39,6 @@ export async function listPinnedPostIds(): Promise<string[]> {
 		.select({ postId: pinnedPosts.postId })
 		.from(pinnedPosts)
 		.orderBy(desc(pinnedPosts.pinnedAt))
-		.limit(3);
+		.limit(MAX_PINNED_POSTS);
 	return rows.map((r) => r.postId);
 }

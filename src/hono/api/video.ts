@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type { Context } from "hono";
-import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { AppError } from "@/core/errors";
 import {
 	buildAuthorizationUrl,
@@ -34,15 +33,14 @@ import {
 	startUploadSchema,
 	youtubeDeleteSchema,
 } from "@/db/video-uploads";
-import { createHono, getOrigin } from "@/hono/factory";
+import { type AuthedEnv, createAuthedApi, getOrigin } from "@/hono/factory";
+import { parseJson } from "@/hono/http";
 import { adminMiddleware } from "@/hono/middleware/admin";
-import { authMiddleware } from "@/hono/middleware/auth";
 
-const videoEndpoint = createHono();
+const videoEndpoint = createAuthedApi();
 
-// Auth: every video route requires a session; oauth + connection are admin-only.
-// Upload routes (F2) are member-authenticated — any logged-in family member can upload.
-videoEndpoint.use("*", authMiddleware());
+// Oauth i połączenie kanału są tylko dla admina; upload (F2) może zrobić każdy
+// zalogowany członek rodziny.
 videoEndpoint.use("/oauth/*", adminMiddleware());
 videoEndpoint.use("/connection", adminMiddleware());
 
@@ -68,20 +66,21 @@ function youtubeEnv(env: Env): { config: YoutubeConfig; encryptionKeyRaw: string
 	};
 }
 
+const MAX_VIDEO_GB = MAX_VIDEO_BYTES / 1024 ** 3;
+
 /**
- * Rozwiązuje access token YouTube dla bieżącej instancji: odszyfrowowuje refresh
- * token z instance settings i mintuje access token. Zwraca `Response` (503), gdy
- * instancja nie jest skonfigurowana/połączona — handler zwraca go bezpośrednio.
- * Rzucane AppError (np. revoke tokenu) łapie handler i mapuje na status HTTP.
+ * Access token YouTube dla instancji: odszyfrowuje refresh token z instance
+ * settings i mintuje access token. 503, gdy instancja nie jest skonfigurowana
+ * albo kanał nie jest połączony.
  */
 async function resolveUploadContext(
-	c: Context,
-): Promise<{ accessToken: string; config: YoutubeConfig } | Response> {
+	c: Context<AuthedEnv>,
+): Promise<{ accessToken: string; config: YoutubeConfig }> {
 	const cfg = youtubeEnv(c.env);
-	if (!cfg) return c.json({ error: "YouTube nie jest skonfigurowane" }, 503);
+	if (!cfg) throw new AppError("YouTube nie jest skonfigurowane", 503);
 
 	const tokenRow = await getYoutubeRefreshToken();
-	if (!tokenRow) return c.json({ error: "Najpierw połącz kanał YouTube" }, 503);
+	if (!tokenRow) throw new AppError("Najpierw połącz kanał YouTube", 503);
 
 	const encryptionKey = await importEncryptionKey(cfg.encryptionKeyRaw);
 	const refreshToken = await decryptRefreshToken(tokenRow.encryptedRefreshToken, encryptionKey);
@@ -92,7 +91,7 @@ async function resolveUploadContext(
 // GET /api/video/oauth/start — redirect the admin to Google's consent screen.
 videoEndpoint.get("/oauth/start", async (c) => {
 	const cfg = youtubeEnv(c.env);
-	if (!cfg) return c.json({ error: "YouTube nie jest skonfigurowane" }, 503);
+	if (!cfg) throw new AppError("YouTube nie jest skonfigurowane", 503);
 
 	const admin = c.get("user");
 	const state = await createState(admin.userId, cfg.config);
@@ -100,9 +99,11 @@ videoEndpoint.get("/oauth/start", async (c) => {
 });
 
 // GET /api/video/oauth/callback — Google redirects back here with ?code&state.
+// Google przekierowuje tu przeglądarkę, więc błąd wymiany kodu też musi być
+// redirectem (z powodem w `reason`), a nie JSON-em.
 videoEndpoint.get("/oauth/callback", async (c) => {
 	const cfg = youtubeEnv(c.env);
-	if (!cfg) return c.json({ error: "YouTube nie jest skonfigurowane" }, 503);
+	if (!cfg) throw new AppError("YouTube nie jest skonfigurowane", 503);
 
 	if (c.req.query("error")) {
 		return c.redirect(`${getOrigin(c)}/app/admin?youtube=error`);
@@ -110,14 +111,10 @@ videoEndpoint.get("/oauth/callback", async (c) => {
 
 	const code = c.req.query("code");
 	const state = c.req.query("state");
-	if (!code || !state) {
-		return c.json({ error: "Brak kodu autoryzacji" }, 400);
-	}
+	if (!code || !state) throw new AppError("Brak kodu autoryzacji", 400);
 
 	const verified = await verifyState(state, cfg.config);
-	if (!verified) {
-		return c.json({ error: "Nieprawidłowy stan (CSRF)" }, 400);
-	}
+	if (!verified) throw new AppError("Nieprawidłowy stan (CSRF)", 400);
 
 	try {
 		const tokens = await exchangeCodeForTokens(code, cfg.config);
@@ -154,41 +151,31 @@ videoEndpoint.delete("/connection", async (c) => {
 });
 
 // POST /api/video/upload-session — start a resumable YouTube upload session.
-// Daily limit (3/day, UTC) is enforced BEFORE any YouTube call.
+// Dzienny limit (DAILY_VIDEO_LIMIT, okno UTC) sprawdzany ZANIM padnie jakikolwiek
+// call do YouTube.
 videoEndpoint.post("/upload-session", async (c) => {
-	const parsed = startUploadSchema.safeParse(await c.req.json());
-	if (!parsed.success) {
-		return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
-	}
-	if (parsed.data.size > MAX_VIDEO_BYTES) {
-		return c.json({ error: "Plik jest za duży (max 2 GB)" }, 413);
+	const data = await parseJson(c, startUploadSchema);
+	if (data.size > MAX_VIDEO_BYTES) {
+		throw new AppError(`Plik jest za duży (max ${MAX_VIDEO_GB} GB)`, 413);
 	}
 
 	const todayCount = await countTodayUTC();
 	if (todayCount >= DAILY_VIDEO_LIMIT) {
-		return c.json({ error: `Osiągnięto dzienny limit wideo (${DAILY_VIDEO_LIMIT})` }, 429);
+		throw new AppError(`Osiągnięto dzienny limit wideo (${DAILY_VIDEO_LIMIT})`, 429);
 	}
 
-	try {
-		const resolved = await resolveUploadContext(c);
-		if (resolved instanceof Response) return resolved;
-
-		const { sessionUrl } = await startResumableUpload(
-			resolved.accessToken,
-			{
-				title: parsed.data.title,
-				description: parsed.data.description,
-				size: parsed.data.size,
-				mime: parsed.data.mime,
-			},
-			resolved.config,
-		);
-		return c.json({ data: { sessionUrl } }, 201);
-	} catch (e) {
-		if (e instanceof AppError)
-			return c.json({ error: e.message }, e.status as ContentfulStatusCode);
-		throw e;
-	}
+	const { accessToken, config } = await resolveUploadContext(c);
+	const { sessionUrl } = await startResumableUpload(
+		accessToken,
+		{
+			title: data.title,
+			description: data.description,
+			size: data.size,
+			mime: data.mime,
+		},
+		config,
+	);
+	return c.json({ data: { sessionUrl } }, 201);
 });
 
 /** Parsuje `Content-Range: bytes start-end/total` → ChunkRange, lub null. */
@@ -204,47 +191,30 @@ function parseContentRange(header?: string | null): ChunkRange | null {
 // a custom header; the body is the raw chunk stream.
 videoEndpoint.put("/upload-chunk", async (c) => {
 	const range = parseContentRange(c.req.header("content-range"));
-	if (!range) return c.json({ error: "Brak lub wadliwy nagłówek Content-Range" }, 400);
+	if (!range) throw new AppError("Brak lub wadliwy nagłówek Content-Range", 400);
 	const sessionUrl = c.req.header("x-upload-session");
-	if (!sessionUrl) return c.json({ error: "Brak nagłówka sesji uploadu" }, 400);
+	if (!sessionUrl) throw new AppError("Brak nagłówka sesji uploadu", 400);
 
-	try {
-		const resolved = await resolveUploadContext(c);
-		if (resolved instanceof Response) return resolved;
+	const { accessToken, config } = await resolveUploadContext(c);
+	const body = c.req.raw.body;
+	if (!body) throw new AppError("Pusty fragment wideo", 400);
 
-		const body = c.req.raw.body;
-		if (!body) return c.json({ error: "Pusty fragment wideo" }, 400);
-
-		const result = await forwardChunk(
-			resolved.accessToken,
-			sessionUrl,
-			range,
-			body,
-			resolved.config,
-		);
-		return c.json({ data: result });
-	} catch (e) {
-		if (e instanceof AppError)
-			return c.json({ error: e.message }, e.status as ContentfulStatusCode);
-		throw e;
-	}
+	const result = await forwardChunk(accessToken, sessionUrl, range, body, config);
+	return c.json({ data: result });
 });
 
 // POST /api/video/confirm — passthrough (Video v2 #194): NIC nie zapisuje.
 // `youtubeVideoId` + `thumbnailUrl` pochodzą z odpowiedzi ostatniego chunka;
 // klient osadza je w payloadzie posta. Zapis do `video_upload_events` podtrzymuje
-// dzienny limit (3 udane uploady / dzień — ta sama semantyka, co stare wiersze
-// `videos`, tylko liczona przy confirm zamiast przy osobnym persist).
+// dzienny limit (DAILY_VIDEO_LIMIT udanych uploadów / dzień — ta sama semantyka,
+// co stare wiersze `videos`, tylko liczona przy confirm zamiast przy osobnym persist).
 videoEndpoint.post("/confirm", async (c) => {
 	const user = c.get("user");
-	const parsed = confirmVideoSchema.safeParse(await c.req.json());
-	if (!parsed.success) {
-		return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
-	}
+	const data = await parseJson(c, confirmVideoSchema);
 
 	await logUploadEvent(user.userId);
 	return c.json({
-		data: { youtubeVideoId: parsed.data.youtubeVideoId, thumbnailUrl: parsed.data.thumbnailUrl },
+		data: { youtubeVideoId: data.youtubeVideoId, thumbnailUrl: data.thumbnailUrl },
 	});
 });
 
@@ -253,12 +223,9 @@ videoEndpoint.post("/confirm", async (c) => {
 // a błąd YouTube (quota/sieć/brak połączenia) jest TYLKO logowany — nigdy nie
 // wywraca akcji użytkownika; ewentualne resztki pozostają unlisted i niewidoczne.
 videoEndpoint.post("/yt-delete", async (c) => {
-	const parsed = youtubeDeleteSchema.safeParse(await c.req.json());
-	if (!parsed.success) {
-		return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
-	}
+	const data = await parseJson(c, youtubeDeleteSchema);
 
-	fireAndForgetYoutubeDelete(c.executionCtx, c.env, parsed.data.youtubeVideoId);
+	fireAndForgetYoutubeDelete(c.executionCtx, c.env, data.youtubeVideoId);
 	return c.json({ data: { ok: true } }, 202);
 });
 

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { z } from "zod/v4";
 import { generateToken } from "@/db/identity/crypto";
+import { magicLinkPath } from "@/db/identity/magic-link";
 import { createUser } from "@/db/identity/queries";
 import { completeSetup, isSetupCompleted } from "@/db/instance/queries";
 import { createHono, getOrigin } from "@/hono/factory";
+import { parseJson } from "@/hono/http";
 
 const setupBodySchema = z.object({
 	familyName: z.string().min(1),
@@ -18,20 +20,14 @@ setupRoute.post("/", async (c) => {
 		return c.body(null, 404);
 	}
 
-	const body = await c.req.json();
-	const result = setupBodySchema.safeParse(body);
-	if (!result.success) {
-		return c.json({ error: "Validation failed", details: result.error.flatten() }, 400);
-	}
-
-	const { familyName, adminName } = result.data;
+	const { familyName, adminName } = await parseJson(c, setupBodySchema);
 
 	const { plaintext, hash } = await generateToken();
 	await completeSetup(familyName);
 	await createUser({ name: adminName, role: "admin", tokenHash: hash });
 
 	const host = getOrigin(c);
-	return c.json({ magicLink: `${host}/app/u/${plaintext}` });
+	return c.json({ magicLink: `${host}${magicLinkPath(plaintext)}` });
 });
 
 export default setupRoute;

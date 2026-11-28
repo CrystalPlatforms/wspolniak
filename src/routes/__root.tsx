@@ -10,9 +10,9 @@ import { DefaultCatchBoundary } from "@/components/default-catch-boundary";
 import { NotFound } from "@/components/not-found";
 import { ThemeHeadScript, ThemeProvider } from "@/components/theme";
 import { Toaster } from "@/components/ui/sonner";
+import { seo } from "@/lib/seo";
 import { pwaIconLinks } from "@/pwa/head-links";
 import appCss from "@/styles.css?url";
-import { seo } from "@/utils/seo";
 
 export const Route = createRootRouteWithContext<{
 	queryClient: QueryClient;

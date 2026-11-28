@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Hono } from "hono";
 
-vi.mock("@/db/identity/session", () => ({
-	verifySessionCookie: vi.fn(),
-	SESSION_COOKIE_NAME: "session",
-}));
-
 vi.mock("@/db/identity/queries", () => ({
-	findActiveUserById: vi.fn(),
+	resolveSessionUser: vi.fn(),
 }));
 
 vi.mock("@/db/posts/queries", () => ({
@@ -38,14 +33,11 @@ import {
 	softDeleteComment,
 	updateCommentBody,
 } from "@/db/comments/queries";
-import { findActiveUserById } from "@/db/identity/queries";
-import { verifySessionCookie } from "@/db/identity/session";
 import { createMentions } from "@/db/mentions/queries";
 import { getPostById } from "@/db/posts/queries";
+import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
 import commentsEndpoint from "./comments";
 
-const mockVerify = vi.mocked(verifySessionCookie);
-const mockFindUser = vi.mocked(findActiveUserById);
 const mockGetPost = vi.mocked(getPostById);
 const mockCreateComment = vi.mocked(createComment);
 const mockCreateReply = vi.mocked(createReply);
@@ -69,7 +61,7 @@ const env = { SESSION_SECRET: "secret" };
 function authedRequest(_path: string, init?: RequestInit) {
 	return {
 		...init,
-		headers: { Cookie: "session=valid-jwt", ...init?.headers },
+		headers: { Cookie: SESSION_COOKIE, ...init?.headers },
 	};
 }
 
@@ -101,17 +93,7 @@ const sampleComment = {
 describe("POST /api/app/posts/:postId/comments", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("creates comment with valid input", async () => {
@@ -140,7 +122,7 @@ describe("POST /api/app/posts/:postId/comments", () => {
 	});
 
 	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request(
 			"/api/app/posts/post-1/comments",
@@ -210,17 +192,7 @@ describe("POST /api/app/posts/:postId/comments", () => {
 describe("GET /api/app/posts/:postId/comments", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("returns comments for a post", async () => {
@@ -257,7 +229,7 @@ describe("GET /api/app/posts/:postId/comments", () => {
 	});
 
 	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request("/api/app/posts/post-1/comments", {}, env);
 
@@ -268,17 +240,7 @@ describe("GET /api/app/posts/:postId/comments", () => {
 describe("PATCH /api/app/posts/:postId/comments/:commentId", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("allows author to edit their own comment", async () => {
@@ -302,17 +264,7 @@ describe("PATCH /api/app/posts/:postId/comments/:commentId", () => {
 	});
 
 	it("allows admin to edit any comment", async () => {
-		mockVerify.mockResolvedValue({ userId: "u2", name: "Admin", role: "admin" });
-		mockFindUser.mockResolvedValue({
-			id: "u2",
-			name: "Admin",
-			role: "admin",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u2", name: "Admin", role: "admin" });
 		mockGetComment.mockResolvedValue(sampleComment);
 		mockUpdateBody.mockResolvedValue({ ...sampleComment, body: "Admin edit" });
 
@@ -331,17 +283,7 @@ describe("PATCH /api/app/posts/:postId/comments/:commentId", () => {
 	});
 
 	it("returns 403 for non-author non-admin member", async () => {
-		mockVerify.mockResolvedValue({ userId: "u2", name: "Kasia", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u2",
-			name: "Kasia",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u2", name: "Kasia", role: "member" });
 		mockGetComment.mockResolvedValue(sampleComment);
 
 		const api = createApi();
@@ -397,17 +339,7 @@ describe("PATCH /api/app/posts/:postId/comments/:commentId", () => {
 describe("DELETE /api/app/posts/:postId/comments/:commentId", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("allows author to delete their own comment", async () => {
@@ -426,17 +358,7 @@ describe("DELETE /api/app/posts/:postId/comments/:commentId", () => {
 	});
 
 	it("allows admin to delete any comment", async () => {
-		mockVerify.mockResolvedValue({ userId: "u2", name: "Admin", role: "admin" });
-		mockFindUser.mockResolvedValue({
-			id: "u2",
-			name: "Admin",
-			role: "admin",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u2", name: "Admin", role: "admin" });
 		mockGetComment.mockResolvedValue(sampleComment);
 		mockSoftDelete.mockResolvedValue({ ...sampleComment, deletedAt: now });
 
@@ -451,17 +373,7 @@ describe("DELETE /api/app/posts/:postId/comments/:commentId", () => {
 	});
 
 	it("returns 403 for non-author non-admin member", async () => {
-		mockVerify.mockResolvedValue({ userId: "u2", name: "Kasia", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u2",
-			name: "Kasia",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u2", name: "Kasia", role: "member" });
 		mockGetComment.mockResolvedValue(sampleComment);
 
 		const api = createApi();
@@ -489,7 +401,7 @@ describe("DELETE /api/app/posts/:postId/comments/:commentId", () => {
 	});
 
 	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request(
 			"/api/app/posts/post-1/comments/comment-1",
@@ -504,17 +416,7 @@ describe("DELETE /api/app/posts/:postId/comments/:commentId", () => {
 describe("POST /api/app/posts/:postId/comments/:commentId/replies", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("creates reply with valid input", async () => {
@@ -668,7 +570,7 @@ describe("POST /api/app/posts/:postId/comments/:commentId/replies", () => {
 	});
 
 	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request(
 			"/api/app/posts/post-1/comments/comment-1/replies",
@@ -687,17 +589,7 @@ describe("POST /api/app/posts/:postId/comments/:commentId/replies", () => {
 describe("POST /api/app/posts/:postId/comments — mentions", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("registers dropdown mentions with the new comment id", async () => {
@@ -773,17 +665,7 @@ describe("POST /api/app/posts/:postId/comments — mentions", () => {
 describe("POST /api/app/posts/:postId/comments/:commentId/replies — mentions", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Tomek",
-			role: "member",
-			tokenHash: "hash",
-			deletedAt: null,
-			createdAt: new Date(),
-			aiOptIn: false,
-			aiBlocked: false,
-		});
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 	});
 
 	it("registers dropdown mentions with the new reply id", async () => {

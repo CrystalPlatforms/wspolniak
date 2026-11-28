@@ -14,7 +14,6 @@ export interface ChunkPlan {
 /**
  * Dzieli plik na chunki o rozmiarze `chunkSize` (ostatni może być mniejszy).
  * Zakresy są włączne (inkluzywny `end`), zgodne z nagłówkiem `Content-Range`.
- * Czysty, deterministyczny — wstrzykiwany do `runVideoUpload` dla testów.
  */
 export function planChunks(fileSize: number, chunkSize: number): ChunkPlan[] {
 	if (fileSize <= 0) return [];

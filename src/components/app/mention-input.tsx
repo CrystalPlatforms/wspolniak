@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { type RefObject, useCallback, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { FIELD_CLASS } from "@/components/ui/field-styles";
 import { type CaretCoordinates, getCaretCoordinates } from "./caret-position";
 import { type MemberOption, MentionDropdown, useMentionUsers } from "./mention-dropdown";
@@ -70,8 +70,6 @@ export interface MentionInputProps {
 	rows?: number;
 	id?: string;
 	className?: string;
-	/** Opcjonalny ref do wewnętrznego textarea (toolbar formatowania posta). Komentarze go nie przekazują. */
-	textareaRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
 /**
@@ -92,18 +90,9 @@ export function MentionInput({
 	rows = 2,
 	id,
 	className,
-	textareaRef: forwardedTextareaRef,
 }: MentionInputProps) {
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-	/** Utrzymuje wewnętrzny ref i (opcjonalnie) ref parenta na tym samym węźle. */
-	const setNode = useCallback(
-		(node: HTMLTextAreaElement | null) => {
-			textareaRef.current = node;
-			if (forwardedTextareaRef) forwardedTextareaRef.current = node;
-		},
-		[forwardedTextareaRef],
-	);
 	const [detection, setDetection] = useState<MentionDetection | null>(null);
 	const users = useMentionUsers(detection?.query ?? null);
 	const [activeIndex, setActiveIndex] = useState(0);
@@ -194,7 +183,7 @@ export function MentionInput({
 	return (
 		<div className="relative">
 			<textarea
-				ref={setNode}
+				ref={textareaRef}
 				id={id}
 				className={`${FIELD_CLASS} flex px-3 py-2 text-sm ${className ?? ""}`}
 				value={value}

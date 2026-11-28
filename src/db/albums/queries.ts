@@ -86,7 +86,7 @@ export async function addAlbumItems(input: {
 		.where(eq(albumItems.albumId, input.albumId));
 	const existing = countRows[0]?.value ?? 0;
 	if (existing + input.refs.length > MAX_ALBUM_ITEMS) {
-		throw new AppError(`Limit albumu to ${MAX_ALBUM_ITEMS} elementów`, "VALIDATION", 400);
+		throw new AppError(`Limit albumu to ${MAX_ALBUM_ITEMS} elementów`, 400);
 	}
 
 	const values = input.refs.map((ref, index) => ({
@@ -193,7 +193,7 @@ export interface AlbumItemWithVideo extends AlbumItem {
 	/**
 	 * Video v2 (#194): biblioteka wideo zniknęła, a wiersze `album_items` ze
 	 * `kind = "video"` czyści migracja — enrich nie ma źródła. Pole zostaje
-	 * w kształcie DTO (zawsze `null`) dla zgodności UI i endpointu videos.html.
+	 * w kształcie DTO (zawsze `null`) dla zgodności UI.
 	 */
 	video: null;
 }

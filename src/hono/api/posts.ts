@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { canDeletePost, canEditPost } from "@/core/authorization";
-import { assembleFeedPage, enrichPosts } from "@/core/feed";
+import { enrichPosts } from "@/core/feed";
 import { notifyMentions, notifyNewPost } from "@/core/notify";
 import { purgePostFiles, syncPostFiles, verifyPostFileKeys } from "@/core/post-files";
 import { buildPushDeps } from "@/core/push-deps";
@@ -23,55 +22,45 @@ import {
 } from "@/db/posts/queries";
 import { createPostSchema, updatePostSchema, votePostPollSchema } from "@/db/posts/schema";
 import { fireAndForgetYoutubeDelete } from "@/hono/api/video";
-import { createHono } from "@/hono/factory";
-import { authMiddleware } from "@/hono/middleware/auth";
+import { createAuthedApi, createHono } from "@/hono/factory";
+import { forbidden, orNotFound, parseJson } from "@/hono/http";
 
 const DAILY_POST_LIMIT = 50;
 
-const postsEndpoint = createHono();
-
-postsEndpoint.use("*", authMiddleware());
+const postsEndpoint = createAuthedApi();
 
 postsEndpoint.post("/", async (c) => {
 	const user = c.get("user");
-	const body = await c.req.json();
-	const result = createPostSchema.safeParse(body);
-
-	if (!result.success) {
-		return c.json({ error: "Validation failed", details: result.error.flatten() }, 400);
-	}
+	const data = await parseJson(c, createPostSchema);
 
 	const todayCount = await countUserPostsToday(user.userId);
 	if (todayCount >= DAILY_POST_LIMIT) {
-		return c.json({ error: "Osiągnięto dzienny limit postów (50)" }, 429);
+		return c.json({ error: `Osiągnięto dzienny limit postów (${DAILY_POST_LIMIT})` }, 429);
 	}
 
 	// Pliki (#243): klucze muszą istnieć w R2 (head) zanim post powstanie.
-	const attachedFiles = result.data.files ?? [];
+	const attachedFiles = data.files ?? [];
 	if (attachedFiles.length > 0) {
-		const verify = await verifyPostFileKeys(
+		await verifyPostFileKeys(
 			c.env.POST_FILES,
 			attachedFiles.map((f) => f.key),
 		);
-		if (!verify.ok) {
-			return c.json({ error: verify.error.message }, verify.error.status as ContentfulStatusCode);
-		}
 	}
 
 	const post = await createPost({
 		authorId: user.userId,
-		description: result.data.description,
-		cfImageIds: result.data.cfImageIds ?? [],
-		videos: result.data.videos ?? [],
-		poll: result.data.poll ?? null,
-		location: result.data.location ?? null,
+		description: data.description,
+		cfImageIds: data.cfImageIds ?? [],
+		videos: data.videos ?? [],
+		poll: data.poll ?? null,
+		location: data.location ?? null,
 	});
 
 	if (attachedFiles.length > 0) {
 		await attachPostFiles(post.post.id, attachedFiles);
 	}
 
-	const mentionUserIds = result.data.mentions.map((m) => m.userId);
+	const mentionUserIds = data.mentions.map((m) => m.userId);
 	if (mentionUserIds.length > 0) {
 		await createMentions({ postId: post.post.id, commentId: null, userIds: mentionUserIds });
 	}
@@ -89,37 +78,15 @@ postsEndpoint.post("/", async (c) => {
 	return c.json({ data: post.post }, 201);
 });
 
-postsEndpoint.get("/", async (c) => {
-	const cursorParam = c.req.query("cursor");
-	let cursor: { createdAt: string; id: string } | undefined;
-	if (cursorParam) {
-		const separatorIndex = cursorParam.lastIndexOf("_");
-		cursor = {
-			createdAt: cursorParam.slice(0, separatorIndex),
-			id: cursorParam.slice(separatorIndex + 1),
-		};
-	}
-
-	const page = await assembleFeedPage({
-		cursor,
-		imageAccountHash: c.env.CLOUDFLARE_IMAGES_ACCOUNT_HASH,
-	});
-
-	return c.json(page);
-});
-
 postsEndpoint.get("/:id", async (c) => {
 	// #227: feed dokleja flagę `pinned` w assembleFeedPage — widok posta pobiera
 	// pojedynczy rekord, więc tu musi sam oznaczyć przypięcie, inaczej menu
 	// admina pokazuje „Przypnij post" także dla już przypiętych.
 	const user = c.get("user");
 	const [post, pinnedIds] = await Promise.all([
-		getPostById(c.req.param("id")),
+		orNotFound(getPostById(c.req.param("id"))),
 		listPinnedPostIds(),
 	]);
-	if (!post) {
-		return c.json({ error: "Not found" }, 404);
-	}
 	// #241: ankieta wychodzi z zagregowanymi wynikami + głosem widza (liczba
 	// liczy się serwerowo; tożsamości innych głosujących nigdy nie opuszczają API).
 	const [enriched] = await enrichPosts([post], user.userId);
@@ -133,20 +100,9 @@ postsEndpoint.get("/:id", async (c) => {
 // pliki wychodzą WYŁĄCZNIE tą autoryzowaną trasą (uwierzytelnieni członkowie
 // dostają strumień z zachowanym typem MIME; anonimowi 401 z authMiddleware).
 postsEndpoint.get("/:id/files/:fileId", async (c) => {
-	const post = await getPostById(c.req.param("id"));
-	if (!post) {
-		return c.json({ error: "Not found" }, 404);
-	}
-
-	const file = await getPostFile(post.id, c.req.param("fileId"));
-	if (!file) {
-		return c.json({ error: "Not found" }, 404);
-	}
-
-	const object = await c.env.POST_FILES.get(file.key);
-	if (!object) {
-		return c.json({ error: "Plik nie istnieje w magazynie" }, 404);
-	}
+	const post = await orNotFound(getPostById(c.req.param("id")));
+	const file = await orNotFound(getPostFile(post.id, c.req.param("fileId")));
+	const object = await orNotFound(c.env.POST_FILES.get(file.key), "Plik nie istnieje w magazynie");
 
 	return c.body(object.body, 200, {
 		"content-type": object.httpMetadata?.contentType ?? file.mimeType,
@@ -160,45 +116,28 @@ postsEndpoint.get("/:id/files/:fileId", async (c) => {
 // posta. Odpowiedź: same liczniki + głos wywołującego — tajność głosowania.
 postsEndpoint.post("/:id/poll/vote", async (c) => {
 	const user = c.get("user");
-	const parsed = votePostPollSchema.safeParse(await c.req.json());
-	if (!parsed.success) {
-		return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
-	}
+	const data = await parseJson(c, votePostPollSchema);
 
-	const result = await voteOnPostPoll(c.req.param("id"), user.userId, parsed.data.optionIndex);
-	if (!result.ok) {
-		return c.json({ error: result.error.message }, result.error.status as ContentfulStatusCode);
-	}
-	return c.json({ data: result.data });
+	const result = await voteOnPostPoll(c.req.param("id"), user.userId, data.optionIndex);
+	return c.json({ data: result });
 });
 
 postsEndpoint.patch("/:id", async (c) => {
 	const user = c.get("user");
-	const body = await c.req.json();
-	const result = updatePostSchema.safeParse(body);
+	const data = await parseJson(c, updatePostSchema);
 
-	if (!result.success) {
-		return c.json({ error: "Validation failed", details: result.error.flatten() }, 400);
-	}
-
-	const post = await getPostById(c.req.param("id"));
-	if (!post) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const post = await orNotFound(getPostById(c.req.param("id")));
 
 	if (!canEditPost(user, post)) {
-		return c.json({ error: "Forbidden" }, 403);
+		throw forbidden();
 	}
 
-	const { cfImageIds, imageOrder, videos } = result.data;
+	const { cfImageIds, imageOrder, videos } = data;
 
 	// Pliki (#243): sync wg pełnej listy — zostawione zostają, nowe dochodzą
 	// (weryfikacja head w R2), odebrane znikają z bazy i z storage od razu.
-	if (result.data.files !== undefined) {
-		const sync = await syncPostFiles(c.env.POST_FILES, post.id, result.data.files);
-		if (!sync.ok) {
-			return c.json({ error: sync.error.message }, sync.error.status as ContentfulStatusCode);
-		}
+	if (data.files !== undefined) {
+		await syncPostFiles(c.env.POST_FILES, post.id, data.files);
 	}
 
 	if (imageOrder) {
@@ -215,12 +154,12 @@ postsEndpoint.patch("/:id", async (c) => {
 	}
 
 	const updated = await updatePost(post.id, {
-		description: result.data.description,
+		description: data.description,
 		videos,
-		location: result.data.location,
+		location: data.location,
 	});
 
-	const mentionUserIds = result.data.mentions.map((m) => m.userId);
+	const mentionUserIds = data.mentions.map((m) => m.userId);
 	if (mentionUserIds.length > 0) {
 		// Edycja opisu: replace mentions — usuń stare, stwórz nowe z aktualnej treści.
 		await deleteMentionsByPost(post.id);
@@ -240,13 +179,10 @@ postsEndpoint.patch("/:id", async (c) => {
 postsEndpoint.delete("/:id", async (c) => {
 	const user = c.get("user");
 
-	const post = await getPostById(c.req.param("id"));
-	if (!post) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const post = await orNotFound(getPostById(c.req.param("id")));
 
 	if (!canDeletePost(user, post)) {
-		return c.json({ error: "Forbidden" }, 403);
+		throw forbidden();
 	}
 
 	// Soft-delete posta + kaskadowe usunięcie jego zakładek u wszystkich userów (#131)
@@ -277,19 +213,13 @@ postsEndpoint.delete("/:id", async (c) => {
 postsEndpoint.delete("/:id/images/:imageId", async (c) => {
 	const user = c.get("user");
 
-	const post = await getPostById(c.req.param("id"));
-	if (!post) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const post = await orNotFound(getPostById(c.req.param("id")));
 
 	if (!canEditPost(user, post)) {
-		return c.json({ error: "Forbidden" }, 403);
+		throw forbidden();
 	}
 
-	const deleted = await deletePostImage(post.id, c.req.param("imageId"));
-	if (!deleted) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const deleted = await orNotFound(deletePostImage(post.id, c.req.param("imageId")));
 
 	return c.json({ data: { id: deleted.id } });
 });
@@ -298,10 +228,7 @@ postsEndpoint.delete("/:id/images/:imageId", async (c) => {
 const publicPostsEndpoint = createHono();
 
 publicPostsEndpoint.get("/:id", async (c) => {
-	const post = await getPostById(c.req.param("id"));
-	if (!post) {
-		return c.json({ error: "Not found" }, 404);
-	}
+	const post = await orNotFound(getPostById(c.req.param("id")));
 	// Publiczny link udostępnienia pokazuje tekst + zdjęcia jak dotychczas —
 	// ankieta/lokalizacja/pliki nie wychodzą bez sesji (prywatność rodziny).
 	return c.json({

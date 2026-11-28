@@ -45,7 +45,7 @@ export async function startResumableUpload(
 
 	const sessionUrl = res.headers.get("location");
 	if (!sessionUrl) {
-		throw new AppError("YouTube: brak URL sesji uploadu", "INTERNAL", 502);
+		throw new AppError("YouTube: brak URL sesji uploadu", 502);
 	}
 	return { sessionUrl };
 }
@@ -116,7 +116,7 @@ export async function forwardChunk(
 		snippet?: { thumbnails?: YoutubeThumbnails };
 	};
 	if (!data.id) {
-		throw new AppError("YouTube: odpowiedź zakończenia uploadu nie zawiera id", "INTERNAL", 502);
+		throw new AppError("YouTube: odpowiedź zakończenia uploadu nie zawiera id", 502);
 	}
 	return {
 		complete: true,

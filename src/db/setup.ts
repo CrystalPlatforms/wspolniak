@@ -17,6 +17,21 @@ export function initDatabase(config: DbConfig) {
 	return db;
 }
 
+/** Kształt wspólny dla `Env` Workera i `process.env` skryptów (DATABASE_*). */
+interface DbEnv {
+	DATABASE_HOST: string;
+	DATABASE_USERNAME: string;
+	DATABASE_PASSWORD: string;
+}
+
+export function initDatabaseFromEnv(env: DbEnv) {
+	return initDatabase({
+		host: env.DATABASE_HOST,
+		username: env.DATABASE_USERNAME,
+		password: env.DATABASE_PASSWORD,
+	});
+}
+
 export function getDb() {
 	if (!db) throw new Error("Database not initialized. Call initDatabase() first.");
 	return db;

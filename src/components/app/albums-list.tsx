@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { getImageUrl } from "@/images/client";
 
 /** Współdzielony klucz zapytania o kafelki albumów (invalidacja po utworzeniu). */
-export const ALBUMS_LIST_KEY = ["albums", "list"] as const;
+const ALBUMS_LIST_KEY = ["albums", "list"] as const;
 
 interface AlbumTileDto {
 	id: string;

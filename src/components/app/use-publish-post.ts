@@ -15,7 +15,7 @@ import {
 } from "@/images/upload";
 
 /** Wideo oczekujące na upload przy publikacji (z kompozytora). */
-export interface PublishVideoInput {
+interface PublishVideoInput {
 	file: File;
 	title: string;
 }

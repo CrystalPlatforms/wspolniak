@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Hono } from "hono";
 
-vi.mock("@/db/identity/session", () => ({
-	verifySessionCookie: vi.fn(),
-	SESSION_COOKIE_NAME: "session",
-}));
-
 vi.mock("@/db/identity/queries", () => ({
-	findActiveUserById: vi.fn(),
+	resolveSessionUser: vi.fn(),
 }));
 
 vi.mock("@/db/posts/queries", () => ({
@@ -34,14 +29,11 @@ vi.mock("@/db/bookmarks", async (importOriginal) => {
 
 import { createBookmark, deleteBookmark, listBookmarksForUser } from "@/db/bookmarks";
 import { countCommentsByPosts } from "@/db/comments";
-import { findActiveUserById } from "@/db/identity/queries";
-import { verifySessionCookie } from "@/db/identity/session";
 import { listPostFilesByPostIds } from "@/db/post-files/queries";
 import { getPostById, listPostsByIds } from "@/db/posts/queries";
+import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
 import bookmarksEndpoint from "./bookmarks";
 
-const mockVerify = vi.mocked(verifySessionCookie);
-const mockFindUser = vi.mocked(findActiveUserById);
 const mockGetPost = vi.mocked(getPostById);
 const mockListPostsByIds = vi.mocked(listPostsByIds);
 const mockCreateBookmark = vi.mocked(createBookmark);
@@ -63,7 +55,7 @@ const env = { SESSION_SECRET: "secret", CLOUDFLARE_IMAGES_ACCOUNT_HASH: "hash-1"
 function authedRequest(init?: RequestInit) {
 	return {
 		...init,
-		headers: { Cookie: "session=valid-jwt", ...init?.headers },
+		headers: { Cookie: SESSION_COOKIE, ...init?.headers },
 	};
 }
 
@@ -82,17 +74,7 @@ const samplePost = {
 };
 
 function authedUser() {
-	mockVerify.mockResolvedValue({ userId: "u1", name: "Tomek", role: "member" });
-	mockFindUser.mockResolvedValue({
-		id: "u1",
-		name: "Tomek",
-		role: "member",
-		tokenHash: "hash",
-		deletedAt: null,
-		createdAt: new Date(),
-		aiOptIn: false,
-		aiBlocked: false,
-	});
+	mockSessionUser({ userId: "u1", name: "Tomek", role: "member" });
 }
 
 describe("POST /api/app/bookmarks", () => {
@@ -178,7 +160,7 @@ describe("POST /api/app/bookmarks", () => {
 	});
 
 	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request(
 			"/api/app/bookmarks",
@@ -234,7 +216,7 @@ describe("DELETE /api/app/bookmarks/:postId", () => {
 	});
 
 	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request("/api/app/bookmarks/post-1", { method: "DELETE" }, env);
 
@@ -289,7 +271,7 @@ describe("GET /api/app/bookmarks", () => {
 	});
 
 	it("returns 401 without session", async () => {
-		mockVerify.mockResolvedValue(null);
+		mockSessionUser(null);
 		const api = createApi();
 		const res = await api.request("/api/app/bookmarks", {}, env);
 

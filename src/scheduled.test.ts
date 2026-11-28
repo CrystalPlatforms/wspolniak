@@ -1,37 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Założenia kontraktu (po #245): runScheduled jest cienkim delegatem do
-// runCalendarJob — worker ma JEDEN trigger ("0 6 * * *", oba wrangler configi),
-// więc każde wyrażenie cron trafia do kalendarza (wrangler odpala tylko
-// zarejestrowane crony). initDatabase zostaje w server.ts — tu czysta granica
-// modułu kalendarza.
-// Granice mockowane: calendar job (moduł zewnętrzny wobec scheduled.ts).
+import { runCalendarJob } from "@/calendar/job";
+import { runScheduled } from "./scheduled";
+
 vi.mock("@/calendar/job", () => ({
 	runCalendarJob: vi.fn(),
 }));
 
-import { runCalendarJob } from "@/calendar/job";
-import { runScheduled } from "./scheduled";
-
 const mockCalendar = vi.mocked(runCalendarJob);
 
-function controllerWith(cron: string): ScheduledController {
-	return { cron } as ScheduledController;
-}
-
-describe("runScheduled — delegacja do kalendarza", () => {
+describe("runScheduled", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 	});
 
-	it("the 6:00 calendar cron runs the calendar job", async () => {
-		await runScheduled(controllerWith("0 6 * * *"), {} as Env, {} as ExecutionContext);
+	it("runs the calendar job for now with the worker env and ctx", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date("2026-11-28T06:00:00Z"));
+		const env = { APP_URL: "https://wspolniak.test" } as unknown as Env;
+		const ctx = { waitUntil: vi.fn() } as unknown as ExecutionContext;
 
-		expect(mockCalendar).toHaveBeenCalledTimes(1);
-	});
+		await runScheduled(env, ctx);
 
-	it("any other registered expression still routes to the calendar job", async () => {
-		await runScheduled(controllerWith("*/5 * * * *"), {} as Env, {} as ExecutionContext);
-
-		expect(mockCalendar).toHaveBeenCalledTimes(1);
+		expect(mockCalendar).toHaveBeenCalledExactlyOnceWith(
+			new Date("2026-11-28T06:00:00Z"),
+			env,
+			ctx,
+		);
+		vi.useRealTimers();
 	});
 });

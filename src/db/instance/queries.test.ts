@@ -353,8 +353,8 @@ describe("YouTube connection storage", () => {
 	});
 });
 
-// #166 — kod dostępu /share: entropia egzekwowana w głębi modułu (setShareCode
-// rzuca AppError VALIDATION/400), odczyt zwraca null gdy kod nieustawiony.
+// #166 — kod dostępu /share: odczyt zwraca null, gdy kod nieustawiony; format
+// kodu (4–20 cyfr) pilnuje shareCodeSchema przed zapisem.
 describe("share code", () => {
 	/** select z jednym wierszem instance_config (limit 1). */
 	function mockInstanceRow(row: Record<string, unknown>) {
@@ -379,9 +379,9 @@ describe("share code", () => {
 
 	describe("getShareCode", () => {
 		it("returns the stored code", async () => {
-			mockInstanceRow({ shareCode: "rodzina-2026" });
+			mockInstanceRow({ shareCode: "4826" });
 
-			await expect(getShareCode()).resolves.toBe("rodzina-2026");
+			await expect(getShareCode()).resolves.toBe("4826");
 		});
 
 		it("returns null when no code is set", async () => {
@@ -392,31 +392,10 @@ describe("share code", () => {
 	});
 
 	describe("setShareCode", () => {
-		it("rejects codes shorter than 4 digits (after trim)", async () => {
-			await expect(setShareCode("  123  ")).rejects.toMatchObject({
-				code: "VALIDATION",
-				status: 400,
-			});
-		});
-
-		it("rejects non-digit codes (letters)", async () => {
-			await expect(setShareCode("abcd1234")).rejects.toMatchObject({
-				code: "VALIDATION",
-				status: 400,
-			});
-		});
-
-		it("rejects codes longer than 20 digits", async () => {
-			await expect(setShareCode("1".repeat(21))).rejects.toMatchObject({
-				code: "VALIDATION",
-				status: 400,
-			});
-		});
-
-		it("saves a valid digit code trimmed into instance_config", async () => {
+		it("saves the code into instance_config", async () => {
 			const { set, where } = mockUpdateById("inst-1");
 
-			await setShareCode("  4827  ");
+			await setShareCode("4827");
 
 			expect(set).toHaveBeenCalledWith({ shareCode: "4827" });
 			expect(where).toHaveBeenCalledWith(eq(instanceConfig.id, "inst-1"));

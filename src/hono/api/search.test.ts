@@ -10,17 +10,12 @@
  *   (jedna strona wyników, bez paginacji — rodzinna skala).
  * - Sukces 200 { data: { posts, comments, albums } } — trzy wyszukiwania
  *   równolegle (Promise.all), każde z własnym modułem domeny.
- * - Mockujemy wyłącznie granice: moduły DB (identity, posts, comments, albums)
- *   i sesję JWT. Świadomie NIE testowane: prawdziwy SQL, UI strony (HITL).
+ * - Mockujemy wyłącznie granice: moduły DB (identity, posts, comments, albums).
+ *   Świadomie NIE testowane: prawdziwy SQL, UI strony (HITL).
  */
 
-vi.mock("@/db/identity/session", () => ({
-	verifySessionCookie: vi.fn(),
-	SESSION_COOKIE_NAME: "session",
-}));
-
 vi.mock("@/db/identity/queries", () => ({
-	findActiveUserById: vi.fn(),
+	resolveSessionUser: vi.fn(),
 }));
 
 vi.mock("@/db/posts", () => ({
@@ -38,13 +33,10 @@ vi.mock("@/db/albums", () => ({
 import { Hono } from "hono";
 import { searchAlbums } from "@/db/albums";
 import { searchComments } from "@/db/comments";
-import { findActiveUserById } from "@/db/identity/queries";
-import { SESSION_COOKIE_NAME, verifySessionCookie } from "@/db/identity/session";
 import { searchPosts } from "@/db/posts";
+import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
 import searchEndpoint from "./search";
 
-const mockVerifySessionCookie = vi.mocked(verifySessionCookie);
-const mockFindUser = vi.mocked(findActiveUserById);
 const mockSearchPosts = vi.mocked(searchPosts);
 const mockSearchComments = vi.mocked(searchComments);
 const mockSearchAlbums = vi.mocked(searchAlbums);
@@ -59,29 +51,19 @@ describe("search endpoint", () => {
 	}
 
 	function memberHeaders() {
-		return { Cookie: `${SESSION_COOKIE_NAME}=valid-jwt` };
+		return { Cookie: SESSION_COOKIE };
 	}
 
 	/** Sesja OK, wyszukiwania zwracają to co dostaną w mockach. */
 	function allowMember() {
-		mockVerifySessionCookie.mockResolvedValue({
-			userId: "u1",
-			name: "Członek",
-			role: "member",
-		});
-		mockFindUser.mockResolvedValue({
-			id: "u1",
-			name: "Członek",
-			role: "member",
-			aiBlocked: false,
-		} as never);
+		mockSessionUser({ userId: "u1", name: "Członek", role: "member" });
 		mockSearchPosts.mockResolvedValue([]);
 		mockSearchComments.mockResolvedValue([]);
 		mockSearchAlbums.mockResolvedValue([]);
 	}
 
 	it("bez sesji → 401", async () => {
-		mockVerifySessionCookie.mockResolvedValue(null);
+		mockSessionUser(null);
 		const res = await createApi().request("/api/app/search?q=wakacje", { headers: {} }, ENV);
 		expect(res.status).toBe(401);
 	});
