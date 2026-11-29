@@ -1,3 +1,10 @@
+## [9.2.1](https://github.com/CrystalPlatforms/wspolniak/compare/v9.2.0...v9.2.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* review round — reminder retry, UTC day windows, error-copy follow-ups ([8f1ee36](https://github.com/CrystalPlatforms/wspolniak/commit/8f1ee36ca18b8d94fb7c1cbd3dcc18182ba55fdb))
+
 # [9.2.0](https://github.com/CrystalPlatforms/wspolniak/compare/v9.1.1...v9.2.0) (2026-11-27)
 
 
