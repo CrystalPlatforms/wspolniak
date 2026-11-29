@@ -1,172 +1,186 @@
 # INDEX.md — Project Map for AI Agents
 
-> Generated: 2026-11-15 by /index-md. If older than 14 days, suggest running /index-md again.
+> Generated: 2026-11-29 by /index-md. If older than 14 days, suggest running /index-md again.
 > Read THIS file instead of scanning the repo. Never read files listed in § Secrets map.
 
 ## 1. Overview
 
-**Wspólniak** is a private family photo-sharing service, self-hosted on Cloudflare — an open, ad-free alternative to Facebook/Google Photos/iCloud Shared Albums. One family = one instance = one admin; passwordless auth via magic links distributed by the admin outside the system; members install it as a PWA and get instant push notifications. Built on the TanStack Start on Cloudflare template: TanStack Start SSR frontend + Hono API backend on a single Worker, Neon PostgreSQL via Drizzle, Cloudflare Images for photos (auto HEIC conversion). Production runs at wspolniak.com (dev worker `wspolniak-dev`); UI and most docs are in Polish; license AGPL-3.0-or-later (SPDX header on every source file). In active production: feed, posts, comments, reactions, albums, calendar, chat (Durable Object + R2 attachments), video/YouTube, AI assistant (Groq), admin panel.
+**Wspólniak** is a private, self-hosted family photo-sharing service on Cloudflare (one family = one instance = one admin), AGPL-3.0-or-later, Polish UI. Login is passwordless via admin-distributed magic links (long-lived cookie); members install it as a PWA and get Web Push notifications. Production features: chronological feed with infinite scroll; posts with images (HEIC auto-converted via Cloudflare Images), polls, locations, R2 post-file attachments; comments; emoji reactions with who-reacted dialogs; albums (editable by creator/admin, ZIP download); bookmarks; pinned posts; family calendar with a daily cron posting D-7/D-0 reminder posts; stats/leaderboard; keyword search across posts+comments+albums; YouTube video tab (resumable upload, OAuth-connected channel); admin panel (members, share codes, maintenance mode, YouTube connection); public share links; in-app `/docs` knowledge base. **Removed — do not reintroduce:** chat + Durable Object `ChatRoom` (#245; `/app/chat` is a redirect stub), the AI assistant "AL" on Groq (replaced by `/app/search`; DB columns `users.ai_opt_in`/`ai_blocked` are dead), self-hosted video library (videos live on YouTube), album videos, and the "Wspólniak Glass" UI (v9, enforced by a test). A large refactor landed 2026-11-28/29 (commits 9f0cf61..8f1ee36): central error boundary, typed API client, feature-folder components, PGlite-backed query tests — this index reflects that tree.
 
 ## 2. Tech stack
 
 | Layer | Technology |
 |---|---|
-| Language | TypeScript strict (`tsc --noEmit` gate), ES2022 |
-| Frontend | React 19, TanStack Start (SSR) + Router + Query + Form, file-based routes |
-| Backend | Hono 4 on Cloudflare Workers (+ Durable Objects, R2, Cron triggers) |
-| Database | Neon PostgreSQL (serverless) + Drizzle ORM + drizzle-kit |
-| Storage/media | Cloudflare Images, R2 bucket `CHAT_ATTACHMENTS`, Web Push (VAPID) |
-| Styling | Tailwind CSS v4, Shadcn/UI (new-york/Zinc), Radix, motion, dnd-kit, leaflet |
-| AI | Groq API (`src/core/ai/`), streaming protocol, YouTube OAuth upload |
-| Lint/format | Biome + 5 Grit plugins (`.biome-plugins/`) |
-| Tests | Vitest + Testing Library + jsdom (~208 test files) |
-| Tooling | pnpm 11, Vite 7 + `@cloudflare/vite-plugin`, wrangler 4, semantic-release, knip, taze, dotenvx |
-| Mobile | `android/` — Kotlin/Gradle wrapper app (PRD in plans/) |
+| Framework | TanStack Start (SSR + Router + Query + Form), React 19 |
+| API | Hono on Cloudflare Workers (custom entry `src/server.ts`) |
+| DB | Neon PostgreSQL serverless (neon-http driver) + Drizzle ORM 0.45 |
+| Storage | Cloudflare Images (HEIC→variants), R2 bucket `POST_FILES` (private) |
+| Video | YouTube Data API resumable upload, OAuth refresh token encrypted at rest |
+| Push | Web Push VAPID |
+| Styling | Tailwind CSS v4 + Shadcn/UI (new-york/zinc), Tabler icons, motion, shiki |
+| Testing | Vitest 4 (jsdom default) + Testing Library + PGlite for real-SQL DB tests |
+| Lint/format | Biome 2.4.4 (tabs, double quotes, 100 cols) |
+| Release | semantic-release (angular preset) on GitHub Actions |
+| Package mgr | pnpm 12 (workspace file hoists `@tanstack/*` for workerd) |
+| Language | TypeScript strict, path alias `@/*` → `src/*` |
 
 ## 3. Directory map
 
 | Path | Purpose |
 |---|---|
-| `src/server.ts` | CF Workers entry: `/api/*` → Hono, `/app/u/*` → auth Hono, rest → SSR; exports ChatRoom DO + `scheduled` |
-| `src/start.tsx`, `src/router.tsx` | TanStack Start instance + router setup |
-| `src/routes/` | File-based routes; `app/*` = logged-in app (feed, post.$id, albums, chat, calendar, ai, stats, admin, settings, video), `auth/`, `setup`, `share`, `shared-post.$id`, docs pages (`bugs.$slug`, `product.$slug`, `technical.$slug`) |
-| `src/hono/` | API: `api.ts` mounts ~20 endpoint modules from `api/` (posts, comments, albums, chat, chat-attachments, calendar, ai, video, push, images, share, admin, auth, setup, health…); `factory.ts` = typed Hono; `middleware/` = auth, admin, rate-limit |
-| `src/db/` | Domain modules (16: albums, bookmarks, calendar, chat, comments, health, identity, instance, mentions, pinned-posts, post-reactions, posts, push-delivery-events, push-subscriptions, stats, video-uploads); `schema.ts` aggregates tables; `setup.ts` = `initDatabase`/`getDb` singleton; `migrations/dev/` (36 sql) + `migrations/production/` (20 sql) |
-| `src/db/{domain}/` | `table.ts` (Drizzle), `schema.ts` (Zod), `queries.ts`, `index.ts` (public API) |
-| `src/core/` | errors (AppError/Result), feed, push, web-push, authorization, boot-splash, app-bootstrap, `functions/` (TanStack server fns: session, feed, maintenance, feature-flags), `middleware/auth`, `ai/` (Groq), `youtube/` (OAuth, crypto, upload) |
-| `src/components/` | `app/` (feed, posts, comments, reactions, calendar, mentions), `chat/` (bubbles, polls, attachments), `glass/` (new: Liquid Glass UI — untracked, in progress), `ui/` (Shadcn — don't edit), `admin/`, `docs/`, `landing/`, `pwa/`, `video/`, `setup/`, `share/`, `theme/`, `maintenance/`, `auth/` |
-| `src/chat/chat-room.ts` | ChatRoom Durable Object (WebSocket rooms) |
-| `src/calendar/` | Cron job (D-0 posts from admin) + timezone logic |
-| `src/pwa/` | Service-worker helpers, install/online/update hooks, offline guard |
-| `src/images/` | Client upload pipeline: compress (Web Worker), shrink, upload (`UPLOAD_TIMEOUT_MS`) |
-| `src/docs/` | Docs site engine + `content/{bugs,product,technical}/` = 34 user-facing Polish docs served at `/docs` |
-| `src/test/` | Vitest setup, `cloudflare-workers-stub.ts` (DO stub), fake-xhr |
-| `scripts/` | `inject-sw-version.mjs` (SW cache busting), `regenerate-admin-token.ts`, `trigger-calendar-job.ts` |
-| `plans/` | PRDs/phasing plans (untracked) |
-| `android/` | Android wrapper app (Gradle/Kotlin) |
-| `public/` | `sw.js`, manifest.webmanifest, icons, emoji, logos |
-| `.claude/` | CLAUDE.md template copy, `rules/` (15 scoped rule files), `agents/` (dd-i, dd-w, mvp-e), `commands/` (implement, verify-dd), `settings.json` (hooks) |
+| `src/server.ts` | CF Workers entry (fetch + scheduled) — see §4 |
+| `src/start.tsx`, `src/router.tsx` | TanStack Start instance / router with Query integration |
+| `src/routes/` | File-based routes; `app/*` (feed, post.$id, albums, calendar, search, stats, video, settings, admin, chat-redirect), `auth/error`, `setup`, `share`, `shared-post.$id`, public docs pages (`bugs.$slug`, `product.$slug`, `technical.$slug`, `credits`) |
+| `src/components/app/` | Feature folders: `admin`, `albums`, `comments`, `composer`, `feed`, `posts`, `reactions`, `shared`, `shell` (nav/boot/search-results/calendar-grid) |
+| `src/components/` (rest) | `auth`, `docs`, `landing`, `maintenance`, `pwa`, `setup`, `share`, `theme`, `video`, `ui` (Shadcn — do not hand-edit) |
+| `src/api/` | Client API layer: `client.ts` (`api`, `apiRequest`, `ApiError`) + one typed module per domain + `serialized.ts`. No raw `fetch` outside it |
+| `src/core/` | Server-only services: `errors.ts`, `notify.ts`, `push.ts`/`web-push.ts`, `session.ts`, `feed.ts`, `authorization.ts`, `album-downloads.ts`, `post-files.ts`, `functions/` (TanStack server fns), `youtube/` (connection/oauth/upload/videos/crypto) |
+| `src/hono/` | `api.ts` (mounts all endpoints under `/api`), `factory.ts`, `http.ts`, `api/*.ts` (one module per domain), `middleware/` (auth, admin, rate-limit) |
+| `src/db/` | Domain modules (below) + `setup.ts`, `rows.ts`, `schema.ts` (aggregate), `migrations/{dev,production}` |
+| `src/db/{domain}` | 16 domains: albums, bookmarks, calendar, comments, health, identity (users/sessions/magic-links/crypto), instance (config + YouTube token), mentions, pinned-posts, post-files, post-reactions, posts (+polls, search), push-delivery-events, push-subscriptions, stats, video-uploads. Leaf `table.ts`/`queries.ts`/`schema.ts`/extras + `index.ts` barrel `export *` |
+| `src/lib/` | Framework-free helpers: crypto, encoding, time, search, network, reorder, content-disposition, download-image, android-bridge, waiting-room, seo, use-copied, use-in-view, utils (`cn`) |
+| `src/images/` | Client image pipeline: compress (+worker), shrink, upload, Cloudflare/Images clients, schema |
+| `src/pwa/` | SW detect, head-links, install-prompt, online-status, push-subscription, sw-update-reload hooks |
+| `src/calendar/` | `job.ts` (cron orchestration), `timezone.ts` (Poland calendar math) |
+| `src/docs/` | In-app docs system: `content/{bugs(6),product(10),technical(12)}/*.md`, registry/host/highlight/manifest, `coverage-matrix.md`, `zero-secrets.test.ts` |
+| `src/test/` | Test infra: `db.ts` (PGlite), `api-session.ts`, `setup.ts`, `post-fixture.ts`, `fake-xhr.ts`, `cloudflare-workers-stub.ts`, `intersection-observer-stub.ts` |
+| `src/integrations/tanstack-query/` | Query client + root provider |
+| `scripts/` | `inject-sw-version.mjs`, `regenerate-admin-token.ts`, `trigger-calendar-job.ts` |
+| `public/` | `sw.js`, `manifest.webmanifest`, icons/logos, `emoji/`, `robots.txt` |
+| `android/` | Android WebView wrapper (Gradle/Kotlin-less project: `app/`, `build.gradle.kts`; `gradle.properties` ⚠️ secrets map) |
+| `plans/` | Historical PRDs/plans (see §8; untracked) |
+| `.claude/` | `CLAUDE.md` (symlink→AGENTS.md), `rules/` (15 files, scoped `paths:` frontmatter), `agents/` (dd-i, dd-w, mvp-e), `commands/` (implement, verify-dd), `settings.json` (hooks + denies) |
 | `.github/` | `workflows/release.yml`, `ISSUE_TEMPLATE/tdd-vertical-slice.md` |
 
 ## 4. Key files & entry points
 
-| File | Why it matters |
+| File | One-liner |
 |---|---|
-| `src/server.ts` | Worker entry; routing split; `initDatabase(env)` per request; HMR workaround (dynamic SSR import) — header says "DO NOT DELETE THIS FILE!!!" |
-| `src/hono/api.ts` | Mounts all `/api/*` endpoint groups |
-| `src/hono/factory.ts` | `createHono()` with `Env` bindings + `user` variable |
-| `src/db/setup.ts` / `src/db/index.ts` | DB singleton + re-exports (`users`, `instanceConfig`) |
-| `src/db/schema.ts` | Aggregated Drizzle schema — input for drizzle-kit |
-| `src/routes/__root.tsx` | Root layout |
-| `src/routeTree.gen.ts` | AUTO-GENERATED by TanStack Router — edits hard-blocked by PreToolUse hook |
-| `worker-configuration.d.ts` | AUTO-GENERATED `Env` typings — blocked too; regenerate with `pnpm cf-typegen` |
-| `src/env.d.ts` | Optional secret bindings declaration (YOUTUBE_*, GROQ_API_KEY, VAPID_*) |
-| `src/scheduled.ts` | Cron branching: `7 * * * *` chat expiry, `0 6 * * *` calendar job |
-| `wrangler.jsonc` / `wrangler.prod.jsonc` | Dev worker (`wspolniak-dev`) / prod (`wspolniak`, wspolniak.com); standalone files, no `env:` blocks |
-| `vite.config.ts` | Picks wrangler config via `DEPLOY_ENV`; dev-only cache/HMR workarounds |
-| `src/components/glass/` | Liquid Glass feature (untracked, per plans/wspolniak-glass.md): glass-lens, glass-refraction, glass-chrome/glass-surface, glass-provider, glass.css |
-| `scripts/inject-sw-version.mjs` | Rewrites `__BUILD_ID__` in `dist/client/sw.js` post-build |
+| `src/server.ts` | Workers entry: `initDatabaseFromEnv(env)` per request; `/api/*` → `apiHono`; `/app/u/*` (MAGIC_LINK_PATH) → authHono; `/docs` canonicalization (301 to docs.* on prod host); else lazy-imported TanStack SSR handler (dynamic import works around HMR `createStartHandler` bug, TanStack#7285); `scheduled` → calendar job |
+| `src/scheduled.ts` | `runScheduled()` → `runCalendarJob(new Date(), env, ctx)`; the only cron trigger (06:00 UTC daily) |
+| `src/router.tsx` | `createRouter(routeTree.gen)` + SSR-Query integration + pending skeleton |
+| `src/hono/api.ts` | Mounts ~20 endpoint modules under `/api` (health, setup, share, auth/logout, app/images\|posts\|post-files\|albums\|bookmarks\|calendar\|push\|search\|app, admin, admin/calendar, video, public/posts) |
+| `src/hono/factory.ts` | `createHono()` (public) / `createAuthedApi()` (applies `authMiddleware` once, types `c.get("user")`), central `onError` (AppError→`{error,details?}`, else log+500), `getOrigin()` |
+| `src/hono/http.ts` | `parseJson(c, schema, opts?)`, `orNotFound()`, `forbidden()` |
+| `src/db/setup.ts` | `initDatabaseFromEnv(env)` idempotent singleton (neon-http) + `getDb()` |
+| `src/db/rows.ts` | `firstRow()` (null=missing) vs `requireRow()` (no row from RETURNING = `UnexpectedResultError`) |
+| `src/api/client.ts` | Typed client: `api` object, `apiRequest`, `apiErrorFromResponse`, `ApiError` (status + `{error,details?}` body) |
+| `src/core/errors.ts` | Exactly `AppError(message, status, details?)` + `UnexpectedResultError` — no `Result<T>`/`ErrorCode`/`isUniqueViolation` |
+| `src/core/notify.ts` | Push orchestration for new post / new comment / mentions (fan-out, delivery events, dead-subscription cleanup) |
+| `src/core/youtube/connection.ts` | `youtubeConfig(env)` (null = not configured), access-token cache (60 s margin), background delete; only module touching YouTube env+DB |
+| `src/core/session.ts` | `getSessionUser(secret)` for server functions via `resolveSessionUser` (single session reader in `src/db/identity/queries.ts`) |
+| `src/bundle-hygiene.test.ts` | Walks client dirs (api, components, routes, pwa, lib, images, docs, core/functions) and fails if any import chain reaches drizzle-orm/@neondatabase; also asserts zero Glass references |
+| `src/test/db.ts` | PGlite harness: schema pushed from `@/db/schema`, tables truncated per test, `setupTestDb()` + `seedUser`/`seedPost` |
+| `src/test/api-session.ts` | `mockSessionUser(user)` + `SESSION_COOKIE`; test must `vi.mock("@/db/identity/queries")` |
+| `scripts/inject-sw-version.mjs` | Post-build: replaces `__BUILD_ID__` in `dist/client/sw.js` with 8-char git SHA; fails hard if placeholder missing |
+| `scripts/regenerate-admin-token.ts` | CLI (dev/prod vars) regenerating the admin magic link |
+| `scripts/trigger-calendar-job.ts` | Runs `runCalendarJob` locally against DEV DB with optional `JOB_DATE` — `pnpm dev` never fires the cron |
+| `src/lib/crypto.ts` / `encoding.ts` / `time.ts` / `search.ts` | Web Crypto helpers / base64url+hex codecs / day math (`utcDayStart`) / query tokenization+ranking shared by posts/comments/albums search |
+| `src/styles.css` | Tailwind v4 entry + Shadcn zinc theme (CSS vars) |
+| `public/sw.js` | SW: push handling, precache, cache-first for same-origin GET (skipped on localhost), per-build `CACHE_NAME` from `__BUILD_ID__` |
 
-## 5. Commands
+## 5. Commands (package.json)
 
-| Group | Commands |
+| Command | Purpose |
 |---|---|
-| Dev | `pnpm dev` (port 3000), `pnpm types`, `pnpm lint`, `pnpm lint:fix`, `pnpm lint:ci`, `pnpm knip`, `pnpm deps` / `deps:update` / `deps:major` (taze) |
-| Build/serve | `pnpm build`, `pnpm build:production` (sets `DEPLOY_ENV=production`), `pnpm serve` |
-| Deploy | `pnpm deploy` (dev), `pnpm deploy:production` (→ wspolniak.com); dry-run check: `npx wrangler deploy --env='' --dry-run` must print name `wspolniak` |
-| Test | `pnpm test`, `pnpm test:watch`, `pnpm test:coverage` |
-| DB dev | `db:dev:generate` / `db:dev:migrate` / `db:dev:pull` / `db:dev:studio` / `db:dev:seed` (via `dotenvx run -f .dev.vars`, config `drizzle-dev.config.ts`) |
-| DB prod | `db:production:generate` / `db:production:migrate` / `db:production:pull` (via `.production.vars`, `drizzle-production.config.ts`) |
-| Admin/util | `admin:dev:regenerate`, `admin:production:regenerate` (magic link), `calendar:dev:trigger` (manual cron run — vite dev doesn't fire `scheduled`) |
-| Typegen | `pnpm cf-typegen` (wrangler types → `worker-configuration.d.ts`) |
-| Release | `pnpm release`, `pnpm release:dry` (semantic-release) |
-| Quality gate | Always before finishing: `pnpm types && pnpm test && pnpm lint` |
+| `pnpm dev` | Vite dev server :3000 (does NOT run cron/scheduled) |
+| `pnpm build` / `build:production` | Vite build + inject-sw-version; prod adds `DEPLOY_ENV=production --mode production` |
+| `pnpm deploy` / `deploy:production` | build + `wrangler deploy` (prod uses `--env=''` against baked `dist/server/wrangler.json`) |
+| `pnpm serve` | Preview production build |
+| `pnpm test` / `test:watch` / `test:coverage` | Vitest run / watch / v8 coverage |
+| `pnpm types` | `tsc --noEmit` |
+| `pnpm lint` / `lint:fix` / `lint:ci` | Biome check / --write / ci |
+| `pnpm knip` | Unused files/deps/exports (zero findings expected) |
+| `pnpm cf-typegen` | `wrangler types` → regenerates worker-configuration.d.ts |
+| `pnpm db:dev:generate\|migrate\|pull\|studio` | Drizzle Kit via `.dev.vars` → `src/db/migrations/dev` |
+| `pnpm db:production:generate\|migrate\|pull` | Drizzle Kit via `.production.vars` → `src/db/migrations/production` |
+| `pnpm admin:dev:regenerate` / `admin:production:regenerate` | Regenerate admin magic link |
+| `pnpm calendar:dev:trigger` | Manual calendar cron run (optional `JOB_DATE=`) |
+| `pnpm release` / `release:dry` | semantic-release |
+| `pnpm deps` / `deps:update` / `deps:major*` | taze minor/major updates |
+
+Note: `db:dev:seed` was **removed** — no seed script exists.
 
 ## 6. Tests
 
-- Framework: Vitest, `vitest.config.ts`; environment jsdom; `globals: true` — never import `describe/it/expect`.
-- Location: colocated next to source as `*.test.ts` / `*.test.tsx` (~208 files under `src/`). `src/routes/**` excluded from discovery.
-- Setup: `src/test/setup.ts`; alias `@` → `src/`; `cloudflare:workers` aliased to `src/test/cloudflare-workers-stub.ts` (DurableObject RPC stub).
-- Convention: test at module boundaries (deep-modules rule); each API route module has a sibling `.test.ts`.
-- CI runs `pnpm test` after lint + types.
-- Root-level enforcement tests exist: `spdx-headers.test.ts`, `icons.test.ts`, `pwa-assets.test.ts`, `styles.test.ts`.
+- Vitest 4, `globals: true` (never import describe/it/expect), default env **jsdom**, setup `src/test/setup.ts`, alias `@`→src and `cloudflare:workers`→`src/test/cloudflare-workers-stub.ts`.
+- Include `src/**/*.test.{ts,tsx}`; **exclude `src/routes/**`** (route logic tested by importing `Route.options` directly, e.g. `legacy-chat-redirect.test.ts`).
+- **207 test files, ~1690 test cases** (~1780 including parameterized).
+- **PGlite harness** (real in-memory Postgres): file starts with SPDX header then **`// @vitest-environment node` on line 2**; `setupTestDb()` top-level; mock seam `vi.mock("@/db/setup", … { getDb: () => testDb() })`; seed inside tests (tables truncate per test). Doc-comment in `src/test/db.ts`.
+- API endpoint tests: `mockSessionUser()` from `src/test/api-session.ts` + `vi.mock("@/db/identity/queries", { resolveSessionUser: vi.fn() })`, requests carry `Cookie: session=test-session`.
+- Meta-tests enforce conventions: `src/bundle-hygiene.test.ts`, `spdx-headers.test.ts`, `styles.test.ts`, `src/docs/coverage.test.ts` + `zero-secrets.test.ts`.
 
 ## 7. CI/CD
 
-| File | What it does |
-|---|---|
-| `.github/workflows/release.yml` | On push to `main`: pnpm install → `lint:ci` → `types` → `test` → `npx semantic-release` (angular preset: feat→minor, fix/perf/refactor/revert→patch, breaking→major; updates CHANGELOG.md; commits as MrCrystal2) |
-| `.releaserc.json` | Local semantic-release config mirroring the workflow |
-| `.github/ISSUE_TEMPLATE/tdd-vertical-slice.md` | Issue template for TDD vertical-slice features |
+`.github/workflows/release.yml` — on push to `main` only: pnpm → Node lts → `pnpm install --frozen-lockfile` → `lint:ci` → `types` → `test` → `npx semantic-release` (GIT_AUTHOR/COMMITTER = MrCrystal2). No deploy job — deploys are manual (`pnpm deploy[:production]`). `.releaserc.json`: angular preset (`feat`→minor, `fix`/`perf`/`revert`/`refactor`→patch, breaking→major), changelog → CHANGELOG.md, `@semantic-release/git` commits back as `chore(release): X [skip ci]`.
 
 ## 8. Docs & plans
 
-| File | One-liner |
+| Path | Content |
 |---|---|
-| `README.md` | Product overview: audience, how it works, features, non-goals, stack table, roadmap |
-| `CLAUDE.md` (root) | Main agent guide: commands, architecture, conventions, git workflow, upload-status notes; mandates reading INDEX.md first |
-| `AGENTS.md` / `.claude/CLAUDE.md` | Template guide (tstack-on-cf): structure, commands, verification, test conventions |
+| `README.md` | Product pitch, user guide, self-host quick start. Roadmap section is stale (features listed there are implemented) |
+| `CLAUDE.md` | Agent conventions (architecture, error handling, testing, upload status, AL history, no-branch git) |
+| `AGENTS.md` | Same content (`.claude/CLAUDE.md` symlinks to it) |
 | `CHANGELOG.md` | Auto-generated by semantic-release |
 | `LICENSE` | AGPL-3.0-or-later |
-| `src/docs/coverage-matrix.md` | Coverage matrix for docs content |
-| `src/docs/content/bugs/*.md` (8) | Troubleshooting docs (big-photo, chat-messages-missing, magic-link-not-arriving, push-notifications-missing, slow-upload, stale-cache, youtube-problems, feature-turned-off) |
-| `src/docs/content/product/*.md` (11) | Feature docs (albums, calendar, family-chat, feed, library, logging-in, notifications-and-pwa, reactions-comments, uploading-photos, videos, ai-assistant, for-admins) |
-| `src/docs/content/technical/*.md` (14) | Internals docs (architecture, database-and-domains, deploy-and-migrations, photo-upload-pipeline, realtime-chat, push, pwa-offline, security-and-privacy, testing-strategy, video-pipeline, limits, stack, ai-internals, docs-under-the-hood) |
-| `plans/chat-expansion.md` | Chat expansion: slash commands, attachments (R2, 1-day lifecycle), post sharing, polls; message `kind` discriminator + payload JSONB |
-| `plans/wspolniak-glass.md` | Liquid Glass UI plan (issue #233): overlay token layer, glass-chrome/glass-surface recipes, default ON, localStorage pref |
-| `plans/wspolniak-android-wrapper-prd.md` | Android wrapper PRD (share sheet, deep links) — draft, next step /carve |
-| `plans/wspolniak-contact-email.md` | Decision record + HITL setup guide for contact@wspolniak.com (Cloudflare/Resend/Google) |
-| `.claude/rules/*.md` (15) | Scoped rules with `paths:` frontmatter: general, deep-modules, atomic-imports, error-handling, api/hono, api/cloudflare-workers, db/{drizzle,neon,zod}, frontend/{react,tanstack,ui,form-patterns,shadcn-tweakcn}, cloudflare-deployment |
-| `.claude/agents/` | dd-i (implement design doc), dd-w (write design doc), mvp-e (MVP advisor) |
-| `.claude/commands/` | `/implement` (dd-i on a doc), `/verify-dd` (review docs readiness) |
+| `.claude/rules/` (15) | `api/{cloudflare-workers,hono}.md`, `db/{drizzle,neon,zod}.md`, `frontend/{form-patterns,react,shadcn-tweakcn,tanstack,ui}.md`, `atomic-imports.md`, `cloudflare-deployment.md`, `deep-modules.md`, `error-handling.md`, `general.md` — scoped `paths:` frontmatter |
+| `.claude/agents/` + `commands/` | `dd-i`, `dd-w`, `mvp-e`; `/implement`, `/verify-dd` |
+| `src/docs/content/bugs/` (6) | big-photo, magic-link-not-arriving, push-notifications-missing, slow-upload, stale-content-cache, youtube-video-problems |
+| `src/docs/content/product/` (10) | albums, calendar, feed-and-posts, for-admins, library, logging-in, notifications-and-pwa, reactions-comments, uploading-photos, videos |
+| `src/docs/content/technical/` (12) | architecture, database-and-domains, deploy-and-migrations, docs-under-the-hood, limits-and-performance, photo-upload-pipeline, push-under-the-hood, pwa-offline, security-and-privacy, stack, testing-strategy, video-pipeline |
+| `src/docs/coverage-matrix.md` | Docs coverage tracking |
+| `plans/` (7, untracked) | `chat-to-posts.md`, `chat-expansion.md` (historical), `wspolniak-android-wrapper-prd.md` (+` 2` dup), `wspolniak-glass.md` (removed feature, +` 2` dup), `wspolniak-contact-email.md` — historical PRDs |
 
-## 9. Secrets map — ⚠️ DO NOT READ
+## 9. Secrets map — ⚠️ DO NOT READ (detected by name/.gitignore only)
 
-Detected by name/pattern + .gitignore only. Never open these files.
-
-| Path | Type |
+| Path | Likely type |
 |---|---|
-| `.env` | dotenv env file — gitignored; also denied to Claude via `.claude/settings.json` deny rule |
-| `.dev.vars` | Wrangler local dev secrets (DB creds, SESSION_SECRET, VAPID, YOUTUBE_*, GROQ_API_KEY) |
-| `.production.vars` | Wrangler production secrets — same shape |
-| `.staging.vars` | Listed in .gitignore (file currently absent) |
-| `sync-secrets.sh` | Shell script matching `*secret*` pattern — likely syncs .vars into Cloudflare |
-| `android/gradle.properties` | Android build props — common keystore/password location (not inspected) |
-| `.wrangler/` | Gitignored wrangler state/cache |
-| `ai-demo/` | Gitignored local-only demo project ("never leaves this machine") |
+| `.env` | gitignored dotenv secrets |
+| `.dev.vars` | local dev secrets (DATABASE_*, SESSION_SECRET, VAPID_*, CF Images, stale GROQ_API_KEY) |
+| `.production.vars` | production secrets (same shape) |
+| `.staging.vars` | gitignore pattern only — file absent on disk |
+| `sync-secrets.sh` | script pushing `.production.vars` into Cloudflare |
+| `android/gradle.properties` | Gradle props — may hold signing credentials |
+| `scripts/regenerate-admin-token.ts` | matched `*token*` by name only — a CLI reading DB creds from env |
+| `src/docs/zero-secrets.test.ts` | matched `*secret*` by name only — a test asserting no secrets in repo |
+| `.wrangler/` | local Wrangler state |
 
-Note: `.example.vars` is TRACKED and allowed — variable names are in §10.
+`.example.vars` is the allowed template (names in §10). No `*.pem`/`*.key`/`id_rsa*`/`auth.json` found.
 
 ## 10. Env variables (names only)
 
-From tracked `.example.vars` + wrangler configs + `src/env.d.ts` + code usage:
-
-| Name | Purpose |
+| Var | Purpose |
 |---|---|
-| `CLOUDFLARE_ENV` | Marks vars file environment (dev) |
-| `APP_URL` | Public base URL — critical for auth callback URLs (dev: `http://192.168.9.14:3000` / prod: `https://wspolniak.com`) |
-| `DATABASE_HOST` / `DATABASE_USERNAME` / `DATABASE_PASSWORD` | Neon Postgres connection (drizzle configs + `initDatabase`) |
-| `SESSION_SECRET` | Session cookie signing |
-| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_IMAGES_API_TOKEN`, `CLOUDFLARE_IMAGES_ACCOUNT_HASH` | Cloudflare Images upload |
-| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web Push |
-| `YOUTUBE_CLIENT_ID` / `YOUTUBE_CLIENT_SECRET` / `YOUTUBE_TOKEN_ENCRYPTION_KEY` / `YOUTUBE_REDIRECT_URI` | YouTube OAuth + refresh-token encryption (optional; app detects "not configured") |
-| `GROQ_API_KEY` | AI assistant (optional) |
-| Bindings (not secrets) | `CHAT_ROOM` (Durable Object), `CHAT_ATTACHMENTS` (R2 bucket), crons `0 6 * * *` + `7 * * * *` |
-| Build-time | `DEPLOY_ENV=production` selects `wrangler.prod.jsonc` in vite.config.ts |
+| `APP_URL` | Base URL (dev `http://192.168.9.14:3000`, prod `https://wspolniak.com`) — auth callbacks, origins, YouTube redirect default |
+| `DATABASE_HOST` / `DATABASE_USERNAME` / `DATABASE_PASSWORD` | Neon Postgres (HOST includes db name + sslmode/pooler) |
+| `SESSION_SECRET` | Signs session cookies; reused as YouTube OAuth state secret |
+| `CLOUDFLARE_ENV` | Environment marker (`dev`) |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account |
+| `CLOUDFLARE_IMAGES_API_TOKEN` / `CLOUDFLARE_IMAGES_ACCOUNT_HASH` | Cloudflare Images API + delivery hash |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web Push (optional — app detects "not configured") |
+| `YOUTUBE_CLIENT_ID` / `YOUTUBE_CLIENT_SECRET` / `YOUTUBE_TOKEN_ENCRYPTION_KEY` / `YOUTUBE_REDIRECT_URI` | YouTube OAuth (optional; redirect defaults to `${APP_URL}/api/video/oauth/callback`) |
+| `GROQ_API_KEY` | Legacy from the removed AI assistant — may linger in vars files; do not touch |
+| `DEPLOY_ENV`, `JOB_DATE` | CLI-only: prod build selects wrangler.prod.jsonc; `JOB_DATE` for calendar trigger |
 
 ## 11. Gotchas
 
-1. **Two drizzle configs + two migration folders**: `drizzle-dev.config.ts` → `src/db/migrations/dev/` (36 files), `drizzle-production.config.ts` → `src/db/migrations/production/` (20). Both read creds from `.dev.vars`/`.production.vars` via dotenvx; both rewrite `sslmode=require` → `verify-full`. Never mix environments.
-2. **Generated files are hard-blocked**: `routeTree.gen.ts` and `worker-configuration.d.ts` edits are rejected by a PreToolUse hook in `.claude/settings.json` (add/move route files instead; run `pnpm cf-typegen` after wrangler changes). Both are excluded from biome.
-3. **500-line hard limit** per source file — split when exceeding.
-4. **Deep modules (Ousterhout)**: small interface, large implementation; test at boundaries; avoid many shallow files.
-5. **Atomic import edits**: PostToolUse hook runs `biome check --write --unsafe` on every edited file; hooks can auto-delete "unused" imports between sequential edits — always add import + usage in one edit. (Hook currently passes `--skip=correctness/noUnusedImports`, but treat the rule as active.)
-6. **Biome Grit plugins ban patterns**: no raw `throw`, no `.then()` chains, no `@ts-ignore`, no `as any`, no TODO comments (`.biome-plugins/*.grit`). Formatting: tabs, width 100, double quotes. CSS lint/format disabled.
-7. **Git workflow: no branches** — commit + push straight to `main`, no PRs, no approval questions. CI then runs semantic-release.
-8. **Deploy trap**: `@cloudflare/vite-plugin` bakes ONLY the top-level wrangler config; `env:` blocks are ignored. Prod deploys must go through `pnpm build:production` (sets `DEPLOY_ENV=production` → `wrangler.prod.jsonc`) + `wrangler deploy --env=''`. Verify with `--dry-run` printing name `wspolniak`. Cloudflare rules: `custom_domain: true`, never the "HTTP→HTTPS redirect rule" template (301 loops), SSL mode Full.
-9. **UPLOAD_TIMEOUT_MS = 7000** (`src/images/upload.ts`) applies to fast JSON requests only; file/video upload has deliberately NO hard timeout. Slow-link warning (`onSlowLink`, ~100 KB/s) shows once per file. Video = chunked upload with own progress. In-flight work (issue #199/#203): oversized-image pre-publish detection, crop/compress dialog, limit 15→19 MB (Cloudflare Images hard cap 20 MB).
-10. **`src/server.ts` fragility**: HMR workaround uses dynamic import of `@tanstack/react-start/server-entry` + `import.meta.hot.accept` invalidation (TanStack #7285). DO NOT DELETE. Related: vite dev disables the HMR overlay; `pnpm-workspace.yaml` hoists `@tanstack/*` to top-level because workerd doesn't follow pnpm symlinks (pnpm v11 reads these from `pnpm-workspace.yaml`, NOT `.npmrc`).
-11. **Tests**: `cloudflare:workers` must be aliased to the stub in vitest; route files excluded; globals on.
-12. **Docs contract**: `/docs` (src/docs/content) is the single source of truth for business requirements; never create separate md files for reviews/audits — apply notes directly into the corresponding design doc.
-13. **AGPL SPDX header** (`// SPDX-License-Identifier: AGPL-3.0-or-later`) is expected on source files (enforced by `spdx-headers.test.ts`).
-14. **Wrangler triggers**: two crons — daily 06:00 UTC calendar job, hourly `7 * * * *` chat expiry (`src/scheduled.ts` branches on `controller.cron`). `pnpm dev` never fires `scheduled`; use `pnpm calendar:dev:trigger`.
+- **Error model (post-refactor):** throw `AppError(message, status, details?)`; mapping to HTTP is the central `onError` in `src/hono/factory.ts`. **No `Result<T>`, no `ErrorCode`, no `isUniqueViolation()`** — for pg errors read `error.cause.code` inline (Drizzle wraps into `DrizzleQueryError`; `error.message` is the SQL text).
+- **Endpoint factories:** never `new Hono()` in API modules — `createAuthedApi()` (auth inside the factory; `c.get("user")` typed) or `createHono()` (public). Admin zone applies `adminMiddleware` once in `hono/api/admin.ts`. Validation: `parseJson(c, schema)` / `orNotFound()` / `forbidden()` from `src/hono/http.ts` with named Zod schemas from `@/db/{domain}`; `@hono/zod-validator` is NOT installed.
+- **DB layer:** domain barrels are `export *`; server imports `@/db/{domain}`, but **client code imports only leaf schema files** (e.g. `@/db/posts/schema`) — a barrel import leaks drizzle into the browser and fails `src/bundle-hygiene.test.ts`. `src/db/index.ts` does not exist — import setup from `@/db/setup`. No relations schema → `db.query.*` unavailable; compose with joins. Row reads via `firstRow`/`requireRow` (`src/db/rows.ts`).
+- **Session:** one reader — `resolveSessionUser` in `src/db/identity/queries.ts`, used by both `authMiddleware` and `src/core/session.ts`. DB init: `initDatabaseFromEnv(env)` per request/cron/script.
+- **Client API:** all HTTP goes through `src/api/*` (typed modules, query-key factories) — no raw `fetch` in components; limits are named constants exported from `src/db/*/schema.ts` leaf files (single source for server AND client).
+- **Tests:** PGlite files need `// @vitest-environment node` on **line 2** (line 1 = SPDX header); `setupTestDb()` top-level + `vi.mock("@/db/setup")`; `src/routes/**` excluded from vitest.
+- **Biome PostToolUse hook hazard:** every Edit/Write runs `biome check --write --unsafe` — it can delete `console.*` calls without a `// biome-ignore lint/suspicious/noConsole:` line and rename momentarily-unused symbols to `_name` mid-edit. Make atomic edits (import + usage in one Edit); after edits grep `\b_[a-zA-Z]` for accidental renames.
+- **Hard-blocked files:** PreToolUse hook rejects edits to `src/routeTree.gen.ts` and `worker-configuration.d.ts` (run `pnpm cf-typegen` after wrangler changes).
+- **Deployment:** two standalone wrangler files, no `env:` blocks (vite plugin bakes only top-level config): `wrangler.jsonc`=dev (`wspolniak-dev`), `wrangler.prod.jsonc`=prod (`wspolniak`, wspolniak.com + docs.wspolniak.com). Production MUST go through `pnpm build:production`; verify with `wrangler deploy --env='' --dry-run` printing name `wspolniak`. Zone SSL Full; never use the CF "HTTP→HTTPS redirect rule" template (301 loops).
+- **Git:** no branches, no PRs — commit + push straight to `main`; semantic-release tags from conventional commits. Never add Co-Authored-By / bot attribution (owner rule).
+- **UI language is Polish** — all user-facing strings, error messages, docs content.
+- **`pnpm dev` does not fire crons** — use `pnpm calendar:dev:trigger` (optionally `JOB_DATE='…'`).
+- **Upload timeouts:** quick JSON requests have a 7 s client cap (`UPLOAD_TIMEOUT_MS`); file and video uploads deliberately have NO hard timeout (slow-link warning from ~100 KB/s; chunked video with own progress). In-flight ideas: oversized-image crop/compress, limit 15 MB→19 MB (CF Images ceiling 20 MB).
+- **SW versioning chain:** `public/sw.js` `__BUILD_ID__` → `scripts/inject-sw-version.mjs` (last build step) replaces it with the git SHA → `CACHE_NAME` busts per deploy. Placeholder missing → build fails; the build script chain must keep the `&& node scripts/inject-sw-version.mjs`.
+- **Deep modules (Ousterhout):** small interface, large implementation; test at boundaries; max **500 lines per source file**.
+- **Dead DB columns:** `users.ai_opt_in` / `ai_blocked` — leftovers from the removed AI assistant, never use them.
+- **Duplicate 0003 migration:** `src/db/migrations/production/` (and `dev/`) hold both `0003_blue_titania.sql` and `0003_good_vin_gonzales.sql` (issue #255) — check `meta/_journal.json` before touching anything; migrations are never hand-edited.
+- **macOS " 2" duplicate files:** Finder/iCloud copies (`name 2.ext`) exist across `src/` and `plans/` — edit the canonical file, never the ` 2` copy; they pollute greps and can add lint noise.
+- **Dev quirks:** HMR overlay disabled and `server-entry` dynamically re-imported in `server.ts` (TanStack#7285); `pnpm-workspace.yaml` must hoist `@tanstack/*` (workerd can't follow pnpm symlinks); `tsconfig` excludes `ai-demo` (separate private project — never commit or scan it); vitest stubs `cloudflare:workers`.
+- **Stale docs:** README roadmap and `plans/*.md` are historical — trust the tree, `CLAUDE.md` and `.claude/rules/`.
