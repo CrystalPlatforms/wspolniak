@@ -5,8 +5,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { searchAll, searchKeys } from "@/api/search";
-import { SkeletonLine } from "@/components/app/post-card-skeleton";
-import { SearchResults } from "@/components/app/search-results";
+import { SkeletonLine } from "@/components/app/shared/post-card-skeleton";
+import { SearchResults } from "@/components/app/shell/search-results";
 import { cn } from "@/lib/utils";
 
 // Wyszukiwarka (zamiast czatu AL): ?q= w URL jako źródło prawdy — wejście

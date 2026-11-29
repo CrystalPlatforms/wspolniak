@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { createFileRoute } from "@tanstack/react-router";
 import { useRef } from "react";
-import { calendarProposalTemplate } from "@/components/app/calendar-proposal";
-import { NewPostForm } from "@/components/app/new-post-form";
-import { UploadErrorAlert } from "@/components/app/upload-error-alert";
-import { type PublishPostInput, usePublishPost } from "@/components/app/use-publish-post";
+import { NewPostForm } from "@/components/app/composer/new-post-form";
+import { UploadErrorAlert } from "@/components/app/composer/upload-error-alert";
+import { type PublishPostInput, usePublishPost } from "@/components/app/composer/use-publish-post";
+import { calendarProposalTemplate } from "@/components/app/shell/calendar-proposal";
 
 /** ?calendar=1 — wejście z przycisku „Zaproponuj datę" (Kalendarz v2, #163). */
 interface NewPostSearch {
@@ -35,7 +35,7 @@ function NewPostPage() {
 	};
 
 	return (
-		<div className="max-w-2xl bg-background px-4 py-6 pb-50 sm:pb-6">
+		<>
 			{/* Reviza #187: nagłówek (strzałka + tytuł) rysuje NewPostForm. */}
 			<UploadErrorAlert
 				error={isError ? error : null}
@@ -64,6 +64,6 @@ function NewPostPage() {
 				imageProgress={imageProgress}
 				isSlowUpload={isSlowUpload}
 			/>
-		</div>
+		</>
 	);
 }

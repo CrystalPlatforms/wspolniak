@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { IconPlus, IconShare } from "@tabler/icons-react";
-import { useState } from "react";
+import { useDismissable } from "@/components/pwa/use-dismissable";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -11,30 +11,21 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 
-const STORAGE_KEY = "ios-install-banner-dismissed";
-
 interface IOSInstallBannerProps {
 	isIOSSafari: boolean;
 	isStandalone: boolean;
 }
 
 export function IOSInstallBanner({ isIOSSafari, isStandalone }: IOSInstallBannerProps) {
-	const [dismissed, setDismissed] = useState(
-		() => typeof window !== "undefined" && localStorage.getItem(STORAGE_KEY) === "true",
-	);
+	const { dismissed, dismiss } = useDismissable("ios-install-banner-dismissed");
 
 	if (!isIOSSafari || isStandalone || dismissed) return null;
-
-	function handleDismiss() {
-		localStorage.setItem(STORAGE_KEY, "true");
-		setDismissed(true);
-	}
 
 	return (
 		<Dialog
 			open
 			onOpenChange={(open) => {
-				if (!open) handleDismiss();
+				if (!open) dismiss();
 			}}
 		>
 			<DialogContent>
@@ -49,7 +40,7 @@ export function IOSInstallBanner({ isIOSSafari, isStandalone }: IOSInstallBanner
 				</DialogHeader>
 				<p className="text-sm text-muted-foreground">Jeśli masz pytania, podejdź do Adama.</p>
 				<DialogFooter>
-					<Button onClick={handleDismiss}>OK, rozumiem</Button>
+					<Button onClick={dismiss}>OK, rozumiem</Button>
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>

@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import {
+	IconDownload,
+	IconFile,
+	IconFileDescription,
+	IconFileText,
+	IconFileZip,
+} from "@tabler/icons-react";
+import type { ComponentType } from "react";
+import { toast } from "sonner";
+import { fetchPostFile } from "@/api/post-files";
+import { AttachmentCard } from "@/components/app/posts/attachment-card";
+import type { PostFileEntry } from "@/db/post-files/schema";
+import { saveBlob } from "@/lib/download-image";
+
+/** Rozmiar pliku po ludzku: "512 B", "12,5 KB", "3,2 MB". */
+export function formatPostFileSize(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1024 * 1024) {
+		return `${(bytes / 1024).toLocaleString("pl-PL", { maximumFractionDigits: 1 })} KB`;
+	}
+	return `${(bytes / (1024 * 1024)).toLocaleString("pl-PL", { maximumFractionDigits: 1 })} MB`;
+}
+
+/** Ikona wg typu MIME (spójny zestaw: PDF/dokument/zip/reszta). */
+function iconForMime(mimeType: string): ComponentType<{ className?: string }> {
+	if (mimeType === "application/pdf") return IconFileDescription;
+	if (mimeType.includes("zip")) return IconFileZip;
+	if (mimeType.startsWith("text/")) return IconFileText;
+	return IconFile;
+}
+
+/**
+ * Pobieranie załącznika (#243): bajty z autoryzowanego endpointu (sesją), potem
+ * zapis jak zdjęć — w powłoce Androida mostkiem, w przeglądarce kotwicą.
+ */
+async function downloadPostFile(postId: string, file: PostFileEntry): Promise<void> {
+	try {
+		const blob = await fetchPostFile(postId, file.id);
+		await saveBlob(blob, file.name);
+	} catch {
+		toast.error("Nie udało się pobrać pliku");
+	}
+}
+
+interface PostFilesListProps {
+	postId: string;
+	files: PostFileEntry[];
+}
+
+/**
+ * Lista załączników posta (#243): wiersze ikona/nazwa/rozmiar + przycisk
+ * pobierz. Render poniżej zdjęć i wideo; zero podglądów (PRD: pliki to
+ * archiwalne oryginały, bez miniatur).
+ */
+export function PostFilesList({ postId, files }: PostFilesListProps) {
+	if (files.length === 0) return null;
+
+	return (
+		<div data-post-files className="space-y-1">
+			<ul className="flex flex-col gap-1">
+				{files.map((file) => {
+					const IconComponent = iconForMime(file.mimeType);
+					return (
+						<li key={file.id}>
+							<AttachmentCard
+								icon={IconComponent}
+								title={file.name}
+								subtitle={formatPostFileSize(file.size)}
+								actionLabel="Pobierz"
+								actionAriaLabel={`Pobierz ${file.name}`}
+								actionIcon={IconDownload}
+								onAction={() => void downloadPostFile(postId, file)}
+							/>
+						</li>
+					);
+				})}
+			</ul>
+		</div>
+	);
+}

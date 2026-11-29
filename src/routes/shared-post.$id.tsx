@@ -2,8 +2,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { fetchSharedPost, sharedPostKeys } from "@/api/public-posts";
-import { MarkdownText } from "@/components/app/markdown-text";
-import { formatPostDate } from "@/components/app/post-header";
+import { MarkdownText } from "@/components/app/shared/markdown-text";
+import { formatPostDate } from "@/components/app/shared/post-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getImageUrl } from "@/images/client";
 

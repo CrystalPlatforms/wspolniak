@@ -20,7 +20,6 @@ TanStack Start frontend + Hono API backend on Cloudflare Workers.
 - `src/components/` — reusable React components
 - `src/components/ui/` — Shadcn primitives (do not edit manually)
 - `src/core/functions/` — TanStack server functions
-- `src/core/middleware/` — server function middleware
 - `src/db/` — Drizzle schema, queries, and migrations (per-domain modules)
 - `src/hono/` — Hono API routes and factory
 - `src/pwa/` — PWA service worker and install logic
@@ -56,7 +55,6 @@ pnpm db:dev:generate          # generate dev migrations
 pnpm db:dev:migrate           # run dev migrations
 pnpm db:dev:pull              # pull schema from dev DB
 pnpm db:dev:studio            # Drizzle Studio (dev)
-pnpm db:dev:seed              # seed dev DB
 pnpm db:production:generate   # generate production migrations
 pnpm db:production:migrate    # run production migrations
 pnpm db:production:pull       # pull schema from production DB

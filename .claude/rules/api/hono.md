@@ -5,89 +5,60 @@ paths:
 
 # Hono Framework Rules
 
-## App Setup
+## Endpoint Apps
 
-- Type bindings via `Hono<{ Bindings: Env }>`
-- Access env via `c.env`, not `process.env`
-- Export `app.fetch` for Workers
+Never build `new Hono()` directly in API modules — use the factories from `src/hono/factory.ts`:
 
-```ts
-import { Hono } from 'hono'
-import type { Env } from './types'
+- `createAuthedApi()` — session required. It applies `authMiddleware` to every route registered on it (once, inside the factory — never per module). `c.get("user")` is typed (`SessionPayload`).
+- `createHono()` — public endpoint (health, login, share, magic-link auth). `c.get("user")` may be undefined.
 
-const app = new Hono<{ Bindings: Env }>()
-
-export default {
-  fetch: app.fetch,
-}
-```
-
-## Middleware Chain
-
-Apply in order: requestId → errorHandler → cors → auth → rateLimiter → validator
+Both register the central `onError`: `AppError` → `{ error, details? }` with its status; anything else → logged + plain-text 500.
 
 ```ts
-app.use('*', requestId())
-app.use('*', errorHandler())
-app.use('*', cors())
-app.use('/api/*', authMiddleware())
-app.use('/api/*', rateLimiter())
-```
+import { createAuthedApi } from '@/hono/factory'
+import { orNotFound, parseJson } from '@/hono/http'
+import { createPostSchema, createPost } from '@/db/posts'
 
-## Route Structure
+const endpoint = createAuthedApi()
 
-- Handlers: thin wrappers, call query functions from `@/db/{domain}`
-- Keep handlers focused on HTTP concerns (validation, status codes, response shape)
-
-## Request Validation
-
-Preferred: use `zValidator` from `@hono/zod-validator` with named schemas from `@/db/{domain}`.
-If `@hono/zod-validator` is not yet installed, use `safeParse` from `@/db/{domain}` schemas — never inline `z.object()`.
-
-```ts
-// Best — zValidator (when available)
-import { zValidator } from '@hono/zod-validator'
-import { ClientCreateSchema, ClientIdParamSchema } from '@/db/client'
-
-app.post('/clients',
-  zValidator('json', ClientCreateSchema),
-  async (c) => {
-    const data = c.req.valid('json') // typed!
-  }
-)
-
-// Acceptable — safeParse with named schema
-import { clientCreateSchema } from '@/db/client'
-
-const result = clientCreateSchema.safeParse(await c.req.json())
-if (!result.success) return c.json({ error: 'Validation failed' }, 400)
-```
-
-## Error Handling
-
-- Use `AppError` from `@/core/errors` for known errors
-- Use `isUniqueViolation` for constraint conflicts
-- Centralize via error middleware
-- Return consistent error shapes
-
-```ts
-app.onError((err, c) => {
-  if (err instanceof AppError) {
-    return c.json({ error: err.message }, err.status)
-  }
-  console.error(err)
-  return c.json({ error: 'Internal error' }, 500)
+endpoint.post('/', async (c) => {
+  const user = c.get('user')
+  const data = await parseJson(c, createPostSchema)
+  return c.json({ data: await createPost(user.userId, data) }, 201)
 })
 ```
 
-## Response Patterns
+## Middleware
+
+- Auth lives inside `createAuthedApi()` — do not re-apply `authMiddleware`
+- Admin zone: the module creates its own `createAuthedApi()` and applies `adminMiddleware` once (see `src/hono/api/admin.ts`)
+- Rate limiting per module where needed: `createRateLimiter({ windowMs, max })` from `src/hono/middleware/rate-limit` (e.g. access-code verify/login at 5/min/IP)
+- There is no requestId/errorHandler/cors chain — error handling IS the factory's `onError`
+- Access env via `c.env`, not `process.env`
+
+## Route Structure
+
+- One module per domain: `src/hono/api/{name}.ts`, mounted in `src/hono/api.ts` under `/api/...`
+- Handlers are thin wrappers: HTTP concerns only; call query functions from `@/db/{domain}`
+
+## Request Validation
+
+Use `parseJson(c, schema, options?)` from `src/hono/http.ts` with named Zod schemas from `@/db/{domain}` — never inline `z.object()` in a handler. `@hono/zod-validator` is NOT installed; do not import it.
+
+```ts
+const data = await parseJson(c, updatePostSchema)                  // 400 + details on failure
+const data = await parseJson(c, codeSchema, { error: 'Zły kod' })  // fixed message, no details
+const data = await parseJson(c, formSchema, { firstIssue: true })  // first Zod issue as error
+```
+
+## Response Shapes
 
 ```ts
 // Success
-return c.json({ data: entity })
-return c.json({ data: entities, meta: { total, page } })
+return c.json({ data: entity }, 201)
+return c.json({ data: entities })
 
-// Error
-return c.json({ error: 'Not found' }, 404)
-return c.json({ error: 'Validation failed', details: errors }, 400)
+// Error — throw AppError (or use orNotFound/forbidden); onError shapes the body
+{ error: 'Not found' }                        // 404
+{ error: 'Validation failed', details: {…} }  // 400
 ```

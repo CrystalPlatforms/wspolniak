@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { createFileRoute, Outlet, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Outlet, useMatches, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { DesktopSidebar } from "@/components/app/desktop-sidebar";
-import { MobileNav } from "@/components/app/mobile-nav";
+import { loadAppBootstrap, useAppBootstrap } from "@/components/app/shell/app-bootstrap";
+import { BootSplash } from "@/components/app/shell/boot-splash";
+import { DesktopSidebar } from "@/components/app/shell/desktop-sidebar";
+import { MobileNav } from "@/components/app/shell/mobile-nav";
 import {
 	MaintenanceOverlay,
 	shouldShowMaintenanceOverlay,
 } from "@/components/maintenance/maintenance-overlay";
 import { PwaShell } from "@/components/pwa/pwa-shell";
 import { ScreenSkeleton } from "@/components/ui/skeleton";
-import { loadAppBootstrap, useAppBootstrap } from "@/core/app-bootstrap";
-import { BootSplash } from "@/core/boot-splash";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/app")({
 	// Bootstrap (sesja/maintenance) get-or-fetch z query cache: sieć tylko
@@ -22,8 +23,13 @@ export const Route = createFileRoute("/app")({
 	component: AppLayout,
 });
 
+/** Trasy renderowane z paskiem narzędzi kompozytora nad dolną nawigacją. */
+const COMPOSER_TOOLBAR_ROUTE_IDS = new Set(["/app/new", "/app/new-album", "/app/post/$id_/edit"]);
+
 function AppLayout() {
 	const navigate = useNavigate();
+	const matches = useMatches();
+	const composerToolbar = matches.some((m) => COMPOSER_TOOLBAR_ROUTE_IDS.has(m.routeId));
 	const { session, maintenance, isPending } = useAppBootstrap();
 
 	// Live redirect: background refresh wykrył wygasłą sesję w trakcie sesji.
@@ -54,11 +60,21 @@ function AppLayout() {
 			    (SPLASH_MIN_MS = 0). Ekran Loadera niżej to ścieżka bez SSR-cache. */}
 			<BootSplash name={session.name} />
 			<PwaShell>
-				<DesktopSidebar role={session.role} />
+				<DesktopSidebar />
 				<main className="sm:ml-[240px]">
-					<Outlet />
+					{/* Wspólna obudowa stron /app: szerokość i tło stron oraz odstęp
+					    pod dolną nawigacją. Trasy z paskiem kompozytora (nowy post/album,
+					    edycja posta) potrzebują wyższego odstępu (pb-50). */}
+					<div
+						className={cn(
+							"max-w-2xl bg-background px-4 py-6",
+							composerToolbar ? "pb-50 sm:pb-6" : "pb-28 sm:pb-6",
+						)}
+					>
+						<Outlet />
+					</div>
 				</main>
-				<MobileNav role={session.role} />
+				<MobileNav />
 			</PwaShell>
 		</>
 	);

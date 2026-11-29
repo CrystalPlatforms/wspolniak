@@ -1,20 +1,14 @@
 node_modules
 .DS_Store
 dist
-dist-ssr
 *.local
 count.txt
-.nitro
 .tanstack
-.output
-.vinxi
 .vscode
 
 # dotenv environment variable files
 .env
 .env.*
-!.env.example
-!.env.production
 
 # wrangler vars
 .dev.vars

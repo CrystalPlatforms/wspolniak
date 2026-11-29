@@ -3,8 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { albumKeys, createAlbum } from "@/api/albums";
-import { NewAlbumForm, type NewAlbumSubmitData } from "@/components/app/new-album-form";
-import { UploadErrorAlert } from "@/components/app/upload-error-alert";
+import { NewAlbumForm, type NewAlbumSubmitData } from "@/components/app/albums/new-album-form";
+import { UploadErrorAlert } from "@/components/app/composer/upload-error-alert";
 import { UploadFlowError, uploadImages } from "@/images/upload";
 
 const CREATE_FAILURE = "Nie udało się utworzyć albumu";
@@ -45,7 +45,7 @@ function NewAlbumPage() {
 	}
 
 	return (
-		<div className="max-w-2xl bg-background px-4 py-6 pb-50 sm:pb-6">
+		<>
 			<UploadErrorAlert
 				error={isError ? error : null}
 				onRetry={async () => {
@@ -59,6 +59,6 @@ function NewAlbumPage() {
 				isSubmitting={isSubmitting}
 				onBack={() => navigate({ to: "/app/albums" })}
 			/>
-		</div>
+		</>
 	);
 }

@@ -3,8 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { fetchPost, postKeys } from "@/api/posts";
-import { CommentSection, commentsQueryOptions } from "@/components/app/comment-section";
-import { PostView } from "@/components/app/post-view";
+import { CommentSection, commentsQueryOptions } from "@/components/app/comments/comment-section";
+import { PostView } from "@/components/app/posts/post-view";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export const Route = createFileRoute("/app/post/$id")({

@@ -17,7 +17,7 @@ Deep modules are more testable, more AI-navigable, and let you test at the bound
 |-------|----------------|-----------|-------|
 | DB domain | `src/db/{domain}/index.ts` | Exported queries + types | Table defs, query builders, pagination |
 | API endpoint | `src/hono/api/{name}.ts` | HTTP routes | Validation, error mapping, business rules |
-| Component | `src/components/{feature}/` | Props + named export | State, mutations, UI logic |
+| Component | `src/components/app/{feature}/` | Props + named export | State, mutations, UI logic |
 | Server fn | `src/core/functions/` | createServerFn signature | Auth, data fetching, transforms |
 
 ## Testing Corollary

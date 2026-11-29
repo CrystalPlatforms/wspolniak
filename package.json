@@ -30,7 +30,6 @@
 		"db:dev:migrate": "dotenvx run -f .dev.vars -- drizzle-kit migrate --config drizzle-dev.config.ts",
 		"db:dev:pull": "dotenvx run -f .dev.vars -- drizzle-kit pull --config drizzle-dev.config.ts",
 		"db:dev:studio": "dotenvx run -f .dev.vars -- drizzle-kit studio --config drizzle-dev.config.ts",
-		"db:dev:seed": "dotenvx run -f .dev.vars -- tsx scripts/seed.ts",
 		"admin:dev:regenerate": "dotenvx run -f .dev.vars -- tsx scripts/regenerate-admin-token.ts",
 		"admin:production:regenerate": "dotenvx run -f .production.vars -- tsx scripts/regenerate-admin-token.ts",
 		"calendar:dev:trigger": "dotenvx run -f .dev.vars -- tsx scripts/trigger-calendar-job.ts",

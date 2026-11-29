@@ -18,9 +18,8 @@ type Result<T> = { success: boolean; data?: T; error?: Error }
 
 ## Error Handling
 
-- Create custom error classes extending `Error`
+- Create custom error classes extending `Error` (API: `AppError` from `@/core/errors`)
 - Never `throw new Error(string)`—use typed errors
-- Use `Result<T>` pattern for recoverable errors
 - Let unexpected errors propagate for logging
 
 ```ts

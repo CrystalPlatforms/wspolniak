@@ -9,7 +9,7 @@ paths:
 
 - Use `pgTable()` with explicit column types
 - Define tables in `{domain}/table.ts`
-- Define relations in separate `drizzle/relations.ts`
+- No relations schema — nested data is composed with SQL-like joins in query functions
 - Never edit auto-generated files
 
 ```ts
@@ -33,22 +33,14 @@ export type NewUser = InferInsertModel<typeof users>
 
 ## Query Patterns
 
-- Use SQL-like API for complex queries with joins
-- Use relational API (`db.query.*`) for nested data
+- Use the SQL-like API (`db.select()…`, joins) — no relations are defined, so `db.query.*` is unavailable
 - Always use `eq()`, `and()`, `or()` helpers
 - Drizzle outputs exactly 1 SQL query—leverage for serverless
 
 ```ts
-// SQL-like
 const result = await db.select().from(users)
   .leftJoin(posts, eq(posts.authorId, users.id))
   .where(eq(users.id, userId))
-
-// Relational
-const user = await db.query.users.findFirst({
-  where: eq(users.id, userId),
-  with: { posts: true }
-})
 ```
 
 ## Migrations
@@ -59,15 +51,19 @@ const user = await db.query.users.findFirst({
 
 ## Domain Module Pattern
 
-Place queries in `{domain}/queries.ts`, export from `{domain}/index.ts`:
+Leaf files per domain; `index.ts` is a bare barrel (`export *` from every leaf):
 
 ```
 src/db/{domain}/
 ├── table.ts      # pgTable definition
-├── schema.ts     # Zod validation schemas
-├── queries.ts    # All DB operations
-└── index.ts      # Public API (re-exports)
+├── queries.ts    # DB operations (on getDb())
+├── schema.ts     # Named Zod schemas (createPostSchema, …)
+└── index.ts      # export * from every leaf file
 ```
+
+Leaves vary per domain (`posts/` also has `polls.ts`, `search.ts`; `identity/` has `crypto.ts`, `magic-link.ts`, `session.ts`).
+
+Server code imports the barrel `@/db/{domain}`; client code imports ONLY leaf files without DB access — a barrel import would leak drizzle into the browser bundle (enforced by `src/bundle-hygiene.test.ts`). Query functions are tested against in-memory Postgres (PGlite) via `@/test/db`.
 
 ## Query Layer
 

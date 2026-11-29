@@ -12,7 +12,7 @@ import {
 	fetchCalendarEvents,
 	updateCalendarEvent,
 } from "@/api/calendar";
-import { CalendarGrid, formatEventDate } from "@/components/app/calendar-grid";
+import { CalendarGrid, formatEventDate } from "@/components/app/shell/calendar-grid";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -112,13 +112,13 @@ function CalendarPage() {
 	}
 
 	return (
-		<div className="max-w-2xl bg-background px-4 py-6 pb-28 sm:pb-6">
+		<>
 			<div className="mb-6 flex items-center gap-2">
 				<h1 className="text-2xl font-bold text-foreground">Kalendarz</h1>
 				<div className="flex-1" />
 				{/* „Zaproponuj datę" (#163, #245): czat zniknął — przycisk prowadzi
-				    bezpośrednio do formularza posta z szablonem propozycji (prefilled
-				    opis w /app/new?calendar=1). */}
+			    bezpośrednio do formularza posta z szablonem propozycji (prefilled
+			    opis w /app/new?calendar=1). */}
 				<Button
 					variant="ghost"
 					size="lg"
@@ -264,7 +264,7 @@ function CalendarPage() {
 					onDelete={setDeleting}
 				/>
 			)}
-		</div>
+		</>
 	);
 }
 

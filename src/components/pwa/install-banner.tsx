@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { IconDownload } from "@tabler/icons-react";
-import { useState } from "react";
+import { useDismissable } from "@/components/pwa/use-dismissable";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -11,35 +11,26 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 
-const STORAGE_KEY = "install-banner-dismissed";
-
 interface InstallBannerProps {
 	canInstall: boolean;
 	promptInstall: () => void;
 }
 
 export function InstallBanner({ canInstall, promptInstall }: InstallBannerProps) {
-	const [dismissed, setDismissed] = useState(
-		() => typeof window !== "undefined" && localStorage.getItem(STORAGE_KEY) === "true",
-	);
+	const { dismissed, dismiss } = useDismissable("install-banner-dismissed");
 
 	if (!canInstall || dismissed) return null;
 
-	function handleDismiss() {
-		localStorage.setItem(STORAGE_KEY, "true");
-		setDismissed(true);
-	}
-
 	function handleInstall() {
 		promptInstall();
-		handleDismiss();
+		dismiss();
 	}
 
 	return (
 		<Dialog
 			open
 			onOpenChange={(open) => {
-				if (!open) handleDismiss();
+				if (!open) dismiss();
 			}}
 		>
 			<DialogContent>
@@ -51,7 +42,7 @@ export function InstallBanner({ canInstall, promptInstall }: InstallBannerProps)
 				</DialogHeader>
 				<p className="text-sm text-muted-foreground">Jeśli masz pytania, podejdź do Adama.</p>
 				<DialogFooter>
-					<Button variant="outline" onClick={handleDismiss}>
+					<Button variant="outline" onClick={dismiss}>
 						Nie teraz
 					</Button>
 					<Button onClick={handleInstall}>

@@ -4,12 +4,12 @@ import { IconSearch, IconSettings } from "@tabler/icons-react";
 import { infiniteQueryOptions, useInfiniteQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { type FeedPage, postKeys } from "@/api/posts";
-import { Feed } from "@/components/app/feed";
-import { PullToRefresh } from "@/components/app/pull-to-refresh";
 import {
 	parseVideoPublishedSearch,
 	useVideoPublishedToast,
-} from "@/components/app/use-video-published-toast";
+} from "@/components/app/composer/use-video-published-toast";
+import { Feed } from "@/components/app/feed/feed";
+import { PullToRefresh } from "@/components/app/feed/pull-to-refresh";
 import { Button } from "@/components/ui/button";
 import { getFeedPage } from "@/core/functions/feed";
 
@@ -58,36 +58,34 @@ function FeedScreen() {
 				await refetch();
 			}}
 		>
-			<div className="max-w-2xl bg-background px-4 py-6 pb-28 sm:pb-6">
-				{/* Header 1:1 jak Kalendarz/Albumy: tytuł + flex-1 + ghost ikona.
+			{/* Header 1:1 jak Kalendarz/Albumy: tytuł + flex-1 + ghost ikona.
 				    Ustawienia przeniesione tu z menu (reviza usera) — po przeciwnej
 				    stronie „Witaj", na tej samej wysokości. */}
-				<div className="mb-6 flex items-center gap-2">
-					<h1 className="text-2xl font-bold text-foreground">Witaj {session.name}</h1>
-					<div className="flex-1" />
-					{/* Wyszukiwarka: lupka obok geara — pełne szukanie po archiwum (/app/search). */}
-					<Link to="/app/search" aria-label="Wyszukiwarka">
-						<Button variant="ghost" size="lg" title="Wyszukiwarka">
-							<IconSearch className="size-6" aria-hidden="true" />
-						</Button>
-					</Link>
-					<Link to="/app/settings">
-						<Button variant="ghost" size="lg" title="Ustawienia">
-							<IconSettings className="size-6" aria-hidden="true" />
-						</Button>
-					</Link>
-				</div>
-				<Feed
-					posts={allPosts}
-					imageAccountHash={imageAccountHash}
-					currentUserId={session.userId}
-					currentUserRole={session.role}
-					hasNextPage={hasNextPage}
-					isFetchingNextPage={isFetchingNextPage}
-					onLoadMore={() => fetchNextPage()}
-					isPending={isPending}
-				/>
+			<div className="mb-6 flex items-center gap-2">
+				<h1 className="text-2xl font-bold text-foreground">Witaj {session.name}</h1>
+				<div className="flex-1" />
+				{/* Wyszukiwarka: lupka obok geara — pełne szukanie po archiwum (/app/search). */}
+				<Link to="/app/search" aria-label="Wyszukiwarka">
+					<Button variant="ghost" size="lg" title="Wyszukiwarka">
+						<IconSearch className="size-6" aria-hidden="true" />
+					</Button>
+				</Link>
+				<Link to="/app/settings">
+					<Button variant="ghost" size="lg" title="Ustawienia">
+						<IconSettings className="size-6" aria-hidden="true" />
+					</Button>
+				</Link>
 			</div>
+			<Feed
+				posts={allPosts}
+				imageAccountHash={imageAccountHash}
+				currentUserId={session.userId}
+				currentUserRole={session.role}
+				hasNextPage={hasNextPage}
+				isFetchingNextPage={isFetchingNextPage}
+				onLoadMore={() => fetchNextPage()}
+				isPending={isPending}
+			/>
 		</PullToRefresh>
 	);
 }

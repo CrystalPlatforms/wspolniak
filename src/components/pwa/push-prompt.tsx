@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { IconBell } from "@tabler/icons-react";
-import { useState } from "react";
+import { useDismissable } from "@/components/pwa/use-dismissable";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -12,33 +12,24 @@ import {
 } from "@/components/ui/dialog";
 import { usePushSubscription } from "@/pwa/use-push-subscription";
 
-const STORAGE_KEY = "push-prompt-dismissed";
-
 interface PushPromptProps {
 	isStandalone: boolean;
 }
 
 export function PushPrompt({ isStandalone }: PushPromptProps) {
 	const { permission, isSubscribed, subscribe } = usePushSubscription();
-	const [dismissed, setDismissed] = useState(
-		() => typeof window !== "undefined" && localStorage.getItem(STORAGE_KEY) === "true",
-	);
+	const { dismissed, dismiss } = useDismissable("push-prompt-dismissed");
 
 	if (!isStandalone) return null;
 	if (permission === "unsupported" || permission === "denied") return null;
 	if (isSubscribed) return null;
 	if (dismissed) return null;
 
-	function handleDismiss() {
-		localStorage.setItem(STORAGE_KEY, "true");
-		setDismissed(true);
-	}
-
 	return (
 		<Dialog
 			open
 			onOpenChange={(open) => {
-				if (!open) handleDismiss();
+				if (!open) dismiss();
 			}}
 		>
 			<DialogContent>
@@ -50,7 +41,7 @@ export function PushPrompt({ isStandalone }: PushPromptProps) {
 				</DialogHeader>
 				<p className="text-sm text-muted-foreground">Jeśli masz pytania, podejdź do Adama.</p>
 				<DialogFooter>
-					<Button variant="outline" onClick={handleDismiss}>
+					<Button variant="outline" onClick={dismiss}>
 						Nie teraz
 					</Button>
 					<Button onClick={subscribe}>

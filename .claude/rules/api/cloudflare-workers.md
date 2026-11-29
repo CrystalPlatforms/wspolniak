@@ -16,7 +16,7 @@ paths:
 // src/server.ts
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    initDatabase({ host: env.DATABASE_HOST, ... })
+    initDatabaseFromEnv(env)
     const url = new URL(request.url)
     if (url.pathname.startsWith('/api')) {
       return honoApp.fetch(request, env)
@@ -53,4 +53,5 @@ return response
 ## Deployment
 
 - Deploy via `pnpm deploy`
-- Configure environments in `wrangler.jsonc`
+- Two standalone wrangler files, one environment per file (no `env:` blocks — the vite plugin bakes only the top-level config): `wrangler.jsonc` = dev (`wspolniak-dev`), `wrangler.prod.jsonc` = prod (`wspolniak`, wspolniak.com)
+- Production deploys must go through `pnpm build:production` (`DEPLOY_ENV=production` switches `vite.config.ts` to `wrangler.prod.jsonc`) — see `cloudflare-deployment.md`

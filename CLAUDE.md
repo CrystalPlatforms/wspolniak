@@ -47,7 +47,6 @@ pnpm db:dev:generate      # generate dev migrations
 pnpm db:dev:migrate       # run dev migrations
 pnpm db:dev:pull          # pull schema from dev DB
 pnpm db:dev:studio        # Drizzle Studio (dev)
-pnpm db:dev:seed          # seed dev DB
 
 # Production
 pnpm db:production:generate   # generate production migrations
@@ -70,17 +69,21 @@ pnpm admin:production:regenerate  # regenerate admin magic link (prod)
 - `/app/u/*` → Hono auth middleware  
 - Reszta → TanStack Start SSR frontend
 
-Każdy request inicjalizuje singleton DB connection przez `initDatabase(env)`.
+Każdy request inicjalizuje singleton DB connection przez `initDatabaseFromEnv(env)` (`src/db/setup.ts`).
 
 ### Domain-based architecture
 
 ```
 src/db/{domain}/
 ├── table.ts        # Drizzle schema (pgTable)
-├── schema.ts       # Zod validation schemas
-├── queries.ts      # All DB operations for this domain
-└── index.ts        # Public API exports
+├── queries.ts      # DB operations dla tej domeny (na getDb())
+├── schema.ts       # Zod schemas (named schemas, np. createPostSchema)
+└── index.ts        # barrel `export *` z plików liściastych
 ```
+
+Pliki liściaste zależą od domeny (np. `posts/` ma też `polls.ts` i `search.ts`, `identity/` ma `crypto.ts`, `magic-link.ts`, `session.ts`).
+
+Server importuje z beczki `@/db/{domain}`; kod klienta importuje TYLKO pliki liściaste bez dostępu do bazy (egzekwuje `src/bundle-hygiene.test.ts`). Query funkcje domen są testowane na prawdziwym Postgresie w pamięci (PGlite) przez `src/test/db.ts`.
 
 Przykłady domen: `posts`, `comments`, `post-reactions`, `identity`, `instance`, `push-subscriptions`.
 
@@ -101,9 +104,9 @@ Każda domena eksportuje:
 ### API layer (Hono)
 
 - `src/hono/api/` — endpointy Hono
-- `src/hono/factory.ts` — typed Hono with Env bindings
-- Auth middleware doklejany per endpoint, middleware admina dla strefy admina, walidacja Zod per-handler; rate limiting tam, gdzie trzeba (np. logowanie kodem dostępu — 5 prób/min/IP)
-- Handlers call query functions from `@/db/{domain}` (thin wrappers)
+- `src/hono/factory.ts` — `createAuthedApi()` (sesja wymagana, `c.get("user")` typowane — `authMiddleware` siedzi w środku fabryki) i `createHono()` (publiczne)
+- Middleware admina (`adminMiddleware`) doklejany w module strefy admina; walidacja przez `parseJson(c, schema)` z `src/hono/http.ts` (plain Zod schemas z domen); rate limiting per moduł (`createRateLimiter`), np. weryfikacja/logowanie kodem dostępu — 5 prób/min/IP
+- Handlers call query functions from `@/db/{domain}` (thin wrappers); błędy mapuje centralnie `onError` w factory (`AppError` → `{ error, details? }` z jego statusem, reszta → log + 500)
 
 ### PWA & Push
 
@@ -124,13 +127,13 @@ Każdy ma własny folder migrations:
 
 ### Dwa environmenty w Cloudflare
 
-`wrangler.jsonc` definiuje dwa environmenty:
-- Domyślne (dev) — `wspolniak-dev`, lokalne developowanie
-- `production` — `wspolniak.com`, produkcja
+Dwa osobne pliki (bez bloków `env:` — vite plugin piecze do builda tylko top-level config):
+- `wrangler.jsonc` — dev (`wspolniak-dev`)
+- `wrangler.prod.jsonc` — produkcja (`wspolniak`, wspolniak.com)
 
 Deploy:
-- `pnpm deploy` → dev environment
-- `pnpm deploy:production` → production environment
+- `pnpm deploy` → dev (`wrangler.jsonc`)
+- `pnpm deploy:production` → produkcja; musi iść przez `pnpm build:production` (`DEPLOY_ENV=production` przełącza `vite.config.ts` na `wrangler.prod.jsonc`) — szczegóły w `.claude/rules/cloudflare-deployment.md`
 
 ### Sekrety i env vars
 
@@ -157,9 +160,8 @@ Preferuj głębokie moduły (mały interface, duża implementacja):
 
 ### Error handling
 
-- `AppError` z `@/core/errors` dla znanych błędów
-- `Result<T>` dla recoverable errors
-- `isUniqueViolation()` dla constraint conflicts
+- `AppError(message, status, details?)` z `@/core/errors` dla znanych błędów — mapowanie na HTTP jest centralne: `onError` w `src/hono/factory.ts` (`AppError` → `{ error, details? }` z jego statusem; reszta → log + 500)
+- `orNotFound()`, `forbidden()`, `parseJson()` z `src/hono/http.ts` dla typowych przypadków
 - Nie łap unexpected errors — niech propagate do global handler
 
 ### Testing
@@ -184,8 +186,8 @@ Max 500 linii per source file — split gdy exceeding.
   zastąpiony klasyczną wyszukiwarką `/app/search` (posty + komentarze + albumy,
   keyword search w `src/db/posts/search.ts`, `src/db/comments/search.ts`,
   `src/db/albums/search.ts`, endpoint `GET /api/app/search`). Kolumny DB po AL
-  (`users.ai_opt_in`, `users.ai_blocked`, `instance_config.ai_enabled`) zostały
-  w bazie (bez migracji) — martwe, nie używać. `GROQ_API_KEY` może jeszcze
+  (`users.ai_opt_in`, `users.ai_blocked`) zostały w bazie (bez migracji) — martwe,
+  nie używać; `instance_config.ai_enabled` usunęła migracja. `GROQ_API_KEY` może jeszcze
   leżeć w `.dev.vars`/`.production.vars` (sekrety, nie ruszać).
 
 ## Dokumentacja biznesowa

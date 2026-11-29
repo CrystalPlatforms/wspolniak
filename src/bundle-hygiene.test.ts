@@ -161,7 +161,7 @@ describe("bundle hygiene", () => {
 					!/\.test\.(ts|tsx)$/.test(file) &&
 					// docs/ mają własny renderer markdown — leci w chunkach tras docs, poza feedem.
 					!file.includes(`${join("components", "docs")}`) &&
-					!file.endsWith(join("components", "app", "markdown-text-impl.tsx")),
+					!file.endsWith(join("components", "app", "shared", "markdown-text-impl.tsx")),
 			)
 			.filter((file) =>
 				/from ["']react-markdown|from ["']remark-(gfm|breaks)/.test(readFileSync(file, "utf8")),
@@ -173,14 +173,16 @@ describe("bundle hygiene", () => {
 		const offenders = CLIENT_DIRS.flatMap((dir) => walkFiles(dir))
 			.filter((file) => /\.(ts|tsx)$/.test(file) && !/\.test\.(ts|tsx)$/.test(file))
 			.filter((file) => /from ["']leaflet/.test(readFileSync(file, "utf8")))
-			.filter((file) => !file.endsWith(join("components", "app", "post-location-picker.tsx")));
+			.filter(
+				(file) => !file.endsWith(join("components", "app", "posts", "post-location-picker.tsx")),
+			);
 		expect(offenders).toEqual([]);
 	});
 
 	test("motion/react tylko w pill reakcji, burście emoji i trasie wyszukiwania (#239)", () => {
 		const allowed = [
-			join("components", "app", "emoji-reaction-pill.tsx"),
-			join("components", "app", "emoji-burst.tsx"),
+			join("components", "app", "reactions", "emoji-reaction-pill.tsx"),
+			join("components", "app", "reactions", "emoji-burst.tsx"),
 			join("routes", "app", "search.tsx"),
 		];
 		const offenders = CLIENT_DIRS.flatMap((dir) => walkFiles(dir))

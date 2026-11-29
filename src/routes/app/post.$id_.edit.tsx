@@ -4,9 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useRef } from "react";
 import { fetchPost, type PostData, postKeys } from "@/api/posts";
-import { EditPostForm } from "@/components/app/edit-post-form";
-import { UploadErrorAlert } from "@/components/app/upload-error-alert";
-import { type SavePostEditInput, useSavePostEdit } from "@/components/app/use-save-post-edit";
+import { EditPostForm } from "@/components/app/composer/edit-post-form";
+import { UploadErrorAlert } from "@/components/app/composer/upload-error-alert";
+import {
+	type SavePostEditInput,
+	useSavePostEdit,
+} from "@/components/app/composer/use-save-post-edit";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export const Route = createFileRoute("/app/post/$id_/edit")({
@@ -60,7 +63,7 @@ function EditPostScreen({ post, imageAccountHash }: { post: PostData; imageAccou
 	};
 
 	return (
-		<div className="max-w-2xl bg-background px-4 py-6 pb-50 sm:pb-6">
+		<>
 			{isError && (
 				<UploadErrorAlert
 					error={error}
@@ -87,6 +90,6 @@ function EditPostScreen({ post, imageAccountHash }: { post: PostData; imageAccou
 				isSlowUpload={isSlowUpload}
 				onBack={() => navigate({ to: "/app/post/$id", params: { id: post.id } })}
 			/>
-		</div>
+		</>
 	);
 }
