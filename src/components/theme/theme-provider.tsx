@@ -7,23 +7,18 @@ type ThemeProviderProps = {
 	children: React.ReactNode;
 	defaultTheme?: Theme;
 	storageKey?: string;
-	attribute?: string;
-	enableSystem?: boolean;
-	disableTransitionOnChange?: boolean;
 };
 
 type ThemeProviderState = {
 	theme: Theme;
 	setTheme: (theme: Theme) => void;
 	resolvedTheme?: "light" | "dark";
-	systemTheme?: "light" | "dark";
 };
 
 const initialState: ThemeProviderState = {
 	theme: "system",
 	setTheme: () => null,
 	resolvedTheme: undefined,
-	systemTheme: undefined,
 };
 
 const ThemeProviderContext = React.createContext<ThemeProviderState>(initialState);
@@ -32,9 +27,6 @@ export function ThemeProvider({
 	children,
 	defaultTheme = "system",
 	storageKey = "ui-theme",
-	attribute = "class",
-	enableSystem = true,
-	disableTransitionOnChange = false,
 	...props
 }: ThemeProviderProps) {
 	const [theme, setThemeState] = React.useState<Theme>(() => {
@@ -53,12 +45,10 @@ export function ThemeProvider({
 	});
 
 	const [systemTheme, setSystemTheme] = React.useState<"light" | "dark" | undefined>(() => {
-		// During SSR, return undefined
 		if (typeof window === "undefined") {
 			return undefined;
 		}
 
-		// Client-side: detect system theme
 		return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 	});
 
@@ -78,38 +68,13 @@ export function ThemeProvider({
 		[storageKey],
 	);
 
-	const applyTheme = React.useCallback(
-		(targetTheme: "light" | "dark" | undefined) => {
-			if (!targetTheme || typeof document === "undefined") return;
+	const applyTheme = React.useCallback((targetTheme: "light" | "dark" | undefined) => {
+		if (!targetTheme || typeof document === "undefined") return;
 
-			const root = document.documentElement;
-
-			if (disableTransitionOnChange) {
-				const css = document.createElement("style");
-				css.appendChild(
-					document.createTextNode(
-						`*,*::before,*::after{-webkit-transition:none!important;-moz-transition:none!important;-o-transition:none!important;-ms-transition:none!important;transition:none!important}`,
-					),
-				);
-				document.head.appendChild(css);
-
-				// Force reflow
-				(() => window.getComputedStyle(document.body))();
-
-				setTimeout(() => {
-					document.head.removeChild(css);
-				}, 1);
-			}
-
-			if (attribute === "class") {
-				root.classList.remove("light", "dark");
-				root.classList.add(targetTheme);
-			} else {
-				root.setAttribute(attribute, targetTheme);
-			}
-		},
-		[attribute, disableTransitionOnChange],
-	);
+		const root = document.documentElement;
+		root.classList.remove("light", "dark");
+		root.classList.add(targetTheme);
+	}, []);
 
 	// Apply theme on mount and when resolvedTheme changes
 	React.useEffect(() => {
@@ -120,8 +85,6 @@ export function ThemeProvider({
 
 	// Handle system theme changes
 	React.useEffect(() => {
-		if (!enableSystem || typeof window === "undefined") return;
-
 		const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
 		const handleSystemThemeChange = (e: MediaQueryListEvent) => {
@@ -133,7 +96,7 @@ export function ThemeProvider({
 		return () => {
 			mediaQuery.removeEventListener("change", handleSystemThemeChange);
 		};
-	}, [enableSystem]);
+	}, []);
 
 	// Hydration effect - apply theme immediately on client
 	React.useEffect(() => {
@@ -149,9 +112,8 @@ export function ThemeProvider({
 			theme,
 			setTheme,
 			resolvedTheme: isMounted ? resolvedTheme : undefined,
-			systemTheme: isMounted ? systemTheme : undefined,
 		}),
-		[theme, setTheme, resolvedTheme, systemTheme, isMounted],
+		[theme, setTheme, resolvedTheme, isMounted],
 	);
 
 	return (
@@ -161,15 +123,7 @@ export function ThemeProvider({
 	);
 }
 
-export const useTheme = () => {
-	const context = React.useContext(ThemeProviderContext);
-
-	if (context === undefined) {
-		throw new Error("useTheme must be used within a ThemeProvider");
-	}
-
-	return context;
-};
+export const useTheme = () => React.useContext(ThemeProviderContext);
 
 /**
  * Skrypt do <head>, renderowany SSR — nakłada klasę motywu (light/dark) NA

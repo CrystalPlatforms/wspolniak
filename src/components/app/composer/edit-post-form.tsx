@@ -34,7 +34,7 @@ import type { PostFileEntry } from "@/db/post-files/schema";
 import type { PostLocationPayload, PostVideoEntry } from "@/db/posts/schema";
 import { getImageUrl } from "@/images/client";
 
-export interface ExistingImage {
+interface ExistingImage {
 	id: string;
 	cfImageId: string;
 }

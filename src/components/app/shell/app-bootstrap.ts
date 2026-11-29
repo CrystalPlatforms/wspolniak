@@ -7,7 +7,7 @@ import type { SessionPayload } from "@/db/identity/session";
 import type { MaintenanceConfig } from "@/db/instance";
 
 /** Surowy stan bootstrapu z cache — sesja może być null (użytkownik wylogowany). */
-export interface AppBootstrapData {
+interface AppBootstrapData {
 	session: SessionPayload | null;
 	maintenance: MaintenanceConfig;
 }
@@ -23,7 +23,7 @@ export const appBootstrapKey = ["app-bootstrap"] as const;
 /** Zgrane z serwerowym cache konfiguracji (60 s) — background refresh, nigdy blokujący. */
 const APP_BOOTSTRAP_STALE_TIME = 60_000;
 
-export function appBootstrapOptions() {
+function appBootstrapOptions() {
 	return queryOptions({
 		queryKey: appBootstrapKey,
 		queryFn: async (): Promise<AppBootstrapData> => {

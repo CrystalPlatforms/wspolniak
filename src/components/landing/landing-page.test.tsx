@@ -2,14 +2,6 @@
 import { render, screen } from "@testing-library/react";
 import { LandingPage } from "./landing-page";
 
-vi.mock("@tanstack/react-router", () => ({
-	Link: ({ children, to, ...props }: { children: React.ReactNode; to: string }) => (
-		<a href={to} {...props}>
-			{children}
-		</a>
-	),
-}));
-
 describe("LandingPage", () => {
 	it("renders project name", () => {
 		render(<LandingPage />);
@@ -23,11 +15,10 @@ describe("LandingPage", () => {
 		expect(screen.getByText(/prywatne udostępnianie zdjęć/i)).toBeDefined();
 	});
 
-	it("renders GitHub link", () => {
+	it("renders deploy CTA (landing widzą tylko niezalogowani)", () => {
 		render(<LandingPage />);
 
-		const link = screen.getByRole("link", { name: /github/i });
-		expect(link).toBeDefined();
+		expect(screen.getByRole("link", { name: /deploy to cloudflare/i })).toBeDefined();
 	});
 
 	it("points all repo links at CrystalPlatforms/wspolniak", () => {
@@ -44,20 +35,6 @@ describe("LandingPage", () => {
 		expect(github.getAttribute("href")).toBe(repoUrl);
 		expect(footer.getAttribute("href")).toBe(repoUrl);
 		expect(screen.getByText("CrystalPlatforms/wspolniak")).toBeDefined();
-	});
-
-	it("renders deploy CTA when not authenticated", () => {
-		render(<LandingPage />);
-
-		expect(screen.getByRole("link", { name: /deploy to cloudflare/i })).toBeDefined();
-		expect(screen.queryByText(/przejdź do aplikacji/i)).toBeNull();
-	});
-
-	it("renders 'go to app' button when authenticated", () => {
-		render(<LandingPage isAuthenticated />);
-
-		expect(screen.getByText(/przejdź do aplikacji/i)).toBeDefined();
-		expect(screen.queryByRole("link", { name: /deploy to cloudflare/i })).toBeNull();
 	});
 
 	it("renders 'how it works' section with 3 steps", () => {

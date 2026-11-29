@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
 
 // #248: wszystkie loga to WebP. Usunięte PNG-i nie mogą wrócić ani jako
 // pliki, ani jako martwe odwołania w źródłach — każdy "/logos/<nazwa>" w kodzie

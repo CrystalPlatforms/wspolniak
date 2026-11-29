@@ -33,7 +33,7 @@ vi.mock("@tanstack/react-router", () => ({
 			</a>
 		);
 	},
-	// useNavigate — „Wspomnij na czacie" (F5 #218) w rogu cudzych postów; tu stub.
+	// useNavigate — PostActions nawiguje po mutacji (pin/usuń); tu stub.
 	useNavigate: () => vi.fn(),
 }));
 

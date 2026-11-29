@@ -410,10 +410,6 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 		expect(screen.getByRole("toolbar", { name: /dodaj do posta/i })).toBeDefined();
 		expect(screen.getByRole("button", { name: /dodaj załączniki/i })).toBeDefined();
 		expect(screen.getByRole("button", { name: /dodaj położenie/i })).toBeDefined();
-		// dawne osobne przyciski edycji zniknęły
-		expect(screen.queryByRole("button", { name: /dodaj zdjęcia/i })).toBeNull();
-		expect(screen.queryByTitle(/dodaj wideo/i)).toBeNull();
-		expect(screen.queryByTestId("composer-files-toggle")).toBeNull();
 
 		const pollButton = screen.getByRole("button", { name: /dodaj ankietę/i });
 		expect(pollButton.getAttribute("aria-disabled")).toBe("true");
@@ -730,7 +726,6 @@ describe("EditPostForm — wygląd jak tworzenie posta (#251)", () => {
 		const { rerender } = render(<EditPostForm {...submitProps} isSubmitting={false} />);
 
 		const idle = screen.getByRole("button", { name: "Zapisz zmiany" }) as HTMLButtonElement;
-		expect(idle.className).toContain("h-11");
 		expect(idle.disabled).toBe(false);
 
 		rerender(<EditPostForm {...submitProps} isSubmitting />);

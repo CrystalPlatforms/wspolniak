@@ -22,13 +22,13 @@ import {
 } from "@tabler/icons-react";
 import { type DocDepartment, getDoc } from "./registry";
 
-export interface ManifestDoc {
+interface ManifestDoc {
 	slug: string;
 	title: string;
 	icon: TablerIcon;
 }
 
-export interface ManifestGroup {
+interface ManifestGroup {
 	label: string;
 	icon: TablerIcon;
 	docs: ManifestDoc[];

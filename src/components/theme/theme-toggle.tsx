@@ -13,19 +13,11 @@ import { useTheme } from "./theme-provider";
 
 interface ThemeToggleProps {
 	variant?: "default" | "outline" | "ghost";
-	size?: "sm" | "default" | "lg";
 	showLabel?: boolean;
-	align?: "start" | "center" | "end";
 	className?: string;
 }
 
-export function ThemeToggle({
-	variant = "ghost",
-	size = "default",
-	showLabel = false,
-	align = "end",
-	className,
-}: ThemeToggleProps) {
+export function ThemeToggle({ variant = "ghost", showLabel = false, className }: ThemeToggleProps) {
 	const { theme, setTheme, resolvedTheme } = useTheme();
 
 	const getCurrentIcon = () => {
@@ -65,7 +57,6 @@ export function ThemeToggle({
 			<DropdownMenuTrigger asChild>
 				<Button
 					variant={variant}
-					size={size}
 					className={cn(
 						"relative overflow-hidden transition-all duration-200 ease-in-out hover:scale-105 active:scale-95 focus:ring-2 focus:ring-ring focus:ring-offset-2",
 						showLabel ? "gap-2" : "aspect-square",
@@ -88,10 +79,7 @@ export function ThemeToggle({
 				</Button>
 			</DropdownMenuTrigger>
 
-			<DropdownMenuContent
-				align={align}
-				className="w-56 p-2 bg-popover/95 backdrop-blur-sm border border-border/50 shadow-lg"
-			>
+			<DropdownMenuContent className="w-56 p-2 bg-popover/95 backdrop-blur-sm border border-border/50 shadow-lg">
 				<div className="grid gap-1">
 					{themeOptions.map((option) => {
 						const Icon = option.icon;

@@ -53,14 +53,9 @@ export const MAINTENANCE_ICONS: MaintenanceIconChoice[] = [
 	{ key: "coffee", label: "Kawa", Icon: IconCoffee },
 ];
 
-const FALLBACK_ICON_KEY = "alert-triangle";
-
 /** Nazwa z konfiguracji (może być stara/nieznana) → wybór z rejestru. */
 export function resolveMaintenanceIcon(name: string): MaintenanceIconChoice {
 	const lower = (name ?? "").toLowerCase();
 	const found = MAINTENANCE_ICONS.find((choice) => choice.key === lower);
 	return found ?? (MAINTENANCE_ICONS[0] as MaintenanceIconChoice);
 }
-
-/** Klucz awaryjny — używany też jako wartość domyślna konfiguracji. */
-export const MAINTENANCE_FALLBACK_ICON_KEY = FALLBACK_ICON_KEY;

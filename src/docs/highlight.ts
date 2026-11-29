@@ -7,7 +7,7 @@
 // WASM w przeglądarce). Przed hydratacją bloki kodu mają prosty <pre>.
 
 /** Języki dozwolone w docsach — zgodnie z tworzonymi treściami (ts/tsx/bash/json). */
-export const SHIKI_LANGS = ["ts", "tsx", "bash", "json"] as const;
+const SHIKI_LANGS = ["ts", "tsx", "bash", "json"] as const;
 export type ShikiLang = (typeof SHIKI_LANGS)[number];
 
 export const SHIKI_THEMES = { light: "github-light", dark: "github-dark" } as const;

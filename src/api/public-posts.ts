@@ -8,7 +8,7 @@ export const sharedPostKeys = {
 };
 
 /** Post z publicznego linku: tekst, zdjęcia i wideo — bez ankiety, lokalizacji i plików. */
-export type SharedPost = Serialized<Omit<PostWithAuthorAndImages, "poll" | "location">>;
+type SharedPost = Serialized<Omit<PostWithAuthorAndImages, "poll" | "location">>;
 
 export interface SharedPostResponse {
 	data: SharedPost;

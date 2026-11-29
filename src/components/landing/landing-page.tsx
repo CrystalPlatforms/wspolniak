@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {
-	IconArrowRight,
 	IconBrandGithub,
 	IconCamera,
 	IconHeart,
@@ -11,7 +10,6 @@ import {
 	IconShield,
 	IconUsers,
 } from "@tabler/icons-react";
-import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -53,11 +51,8 @@ const features = [
 	},
 ];
 
-interface LandingPageProps {
-	isAuthenticated?: boolean;
-}
-
-export function LandingPage({ isAuthenticated }: LandingPageProps) {
+/** Landing dla niezalogowanych — zalogowani trafiają na /app (redirect w routes/index.tsx). */
+export function LandingPage() {
 	return (
 		<div className="min-h-screen bg-background">
 			{/* Hero */}
@@ -73,25 +68,16 @@ export function LandingPage({ isAuthenticated }: LandingPageProps) {
 					</p>
 
 					<div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
-						{isAuthenticated ? (
-							<Button size="lg" asChild>
-								<Link to="/app">
-									Przejdź do aplikacji
-									<IconArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
-								</Link>
-							</Button>
-						) : (
-							<Button size="lg" asChild>
-								<a
-									href="https://deploy.workers.cloudflare.com/?url=https://github.com/CrystalPlatforms/wspolniak"
-									target="_blank"
-									rel="noopener noreferrer"
-								>
-									<IconRocket className="mr-2 h-4 w-4" aria-hidden="true" />
-									Deploy to Cloudflare
-								</a>
-							</Button>
-						)}
+						<Button size="lg" asChild>
+							<a
+								href="https://deploy.workers.cloudflare.com/?url=https://github.com/CrystalPlatforms/wspolniak"
+								target="_blank"
+								rel="noopener noreferrer"
+							>
+								<IconRocket className="mr-2 h-4 w-4" aria-hidden="true" />
+								Deploy to Cloudflare
+							</a>
+						</Button>
 
 						<Button variant="outline" size="lg" asChild>
 							<a

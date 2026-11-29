@@ -72,12 +72,7 @@ export const Route = createRootRouteWithContext<{
 function RootComponent() {
 	return (
 		<RootDocument>
-			<ThemeProvider
-				attribute="class"
-				defaultTheme="system"
-				enableSystem
-				disableTransitionOnChange={false}
-			>
+			<ThemeProvider defaultTheme="system">
 				<Outlet />
 				<Toaster />
 			</ThemeProvider>

@@ -17,7 +17,6 @@
  *   /bugs, /credits + ich podścieżki) — żaden inny path nie może wyjść z apki.
  * - NIE testujemy tu: samego fetch Workera (HITL przez pnpm dev), DNS/prod.
  */
-import { describe, expect, it } from "vitest";
 import { docsOrigin, isDocsHostname, isLocalHostname, resolveDocsRedirect } from "./host";
 
 describe("isDocsHostname", () => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { PostData } from "@/api/posts";
 
-export const POST_FIXTURE_TIME = "2026-08-21T12:00:00.000Z";
+const POST_FIXTURE_TIME = "2026-08-21T12:00:00.000Z";
 
 /** Zdjęcie posta w kształcie API (wiersz `post_images`, daty jako ISO). */
 export function makePostImage(overrides: Partial<PostData["images"][number]> = {}) {

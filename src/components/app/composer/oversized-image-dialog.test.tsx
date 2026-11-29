@@ -3,7 +3,6 @@
 // mock jak w album-create-dialog.test.tsx — kolejność, rozmiary i błędy sterujemy wprost.
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, vi } from "vitest";
 import { OversizedImageDialog } from "./oversized-image-dialog";
 
 vi.mock("@/images/shrink", () => ({

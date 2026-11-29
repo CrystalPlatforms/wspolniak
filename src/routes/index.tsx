@@ -33,6 +33,6 @@ export const Route = createFileRoute("/")({
 	},
 	component: function IndexPage() {
 		const { isDocsHost } = Route.useRouteContext();
-		return isDocsHost ? <DocsLanding /> : <LandingPage isAuthenticated={false} />;
+		return isDocsHost ? <DocsLanding /> : <LandingPage />;
 	},
 });

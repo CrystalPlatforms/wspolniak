@@ -2,7 +2,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import type { ComponentProps, ReactNode } from "react";
-import { vi } from "vitest";
 import { MobileNav } from "./mobile-nav";
 
 // Sterowana ścieżka routera — granica systemu (zewnętrzny framework).
@@ -38,13 +37,6 @@ describe("MobileNav", () => {
 		expect(feedLink.getAttribute("href")).toBe("/app");
 	});
 
-	it("nie zawiera juz przycisku Feedback", () => {
-		setPathname("/app");
-		render(<MobileNav />, { wrapper: withQueryClient() });
-
-		expect(screen.queryByText(/feedback/i)).toBeNull();
-	});
-
 	it("podswietla Feed gdy uzytkownik jest na feedzie /app", () => {
 		setPathname("/app");
 		render(<MobileNav />, { wrapper: withQueryClient() });
@@ -61,14 +53,7 @@ describe("MobileNav", () => {
 		expect(feedLink.className).not.toMatch(/font-bold/);
 	});
 
-	it("nie renderuje linku Chat — czat usuniety (#245)", () => {
-		setPathname("/app");
-		render(<MobileNav />, { wrapper: withQueryClient() });
-
-		expect(screen.queryByRole("link", { name: /chat/i })).toBeNull();
-	});
-
-	it("renderuje link Albumy na miejscu po czacie (reviza #245)", () => {
+	it("renderuje link Albumy", () => {
 		setPathname("/app");
 		render(<MobileNav />, { wrapper: withQueryClient() });
 

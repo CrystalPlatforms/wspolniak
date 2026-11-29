@@ -6,7 +6,7 @@
  *   odsłania etapy w tym samym renderze.
  * - Cold/warm: przed osiadnięciem pasków (useBootSettled=false) treść czeka na szkieletach;
  *   po (warm/nawigacja kliencka) wszystko widoczne od razu, choreografia się nie odtwarza.
- * - `useBootSettled` mockujemy jako granicę czasu (zegar systemowy); jego logika
+ * - `useBootSettled` mockujemy jako granicę fazy bootu; jego zachowanie
  *   ma własne testy w boot-splash.test.tsx.
  */
 import { render, screen } from "@testing-library/react";

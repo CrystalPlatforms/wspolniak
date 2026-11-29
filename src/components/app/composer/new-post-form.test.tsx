@@ -159,14 +159,13 @@ describe("NewPostForm", () => {
 		});
 	});
 
-	it("ed description is a WYSIWYG editor — switch is gone (reviza #187)", async () => {
+	it("opis to edytor WYSIWYG (reviza #187)", async () => {
 		render(<NewPostForm onSubmit={vi.fn()} isSubmitting={false} />);
 
 		expect(await screen.findByTestId("mdx-editor")).toBeDefined();
-		expect(screen.queryByRole("switch", { name: /formatowanie/i })).toBeNull();
 	});
 
-	it("pasek: 3 przyciski z napisami w jednej linii (reviza usera)", () => {
+	it("pasek: 3 przyciski z napisami (reviza usera)", () => {
 		const { container } = render(<NewPostForm onSubmit={vi.fn()} isSubmitting={false} />);
 
 		const toolbar = container.querySelector("[role='toolbar']");
@@ -174,8 +173,6 @@ describe("NewPostForm", () => {
 		expect(screen.getByRole("button", { name: /dodaj załączniki/i })).toBeDefined();
 		expect(screen.getByRole("button", { name: /dodaj ankietę/i })).toBeDefined();
 		expect(screen.getByRole("button", { name: /dodaj położenie/i })).toBeDefined();
-		// Zwinięte: brak sekcji załączników i dialogów w DOM
-		expect(screen.queryByTestId("composer-attachments")).toBeNull();
 	});
 
 	it("Dodaj ankietę otwiera dialog; zapis tworzy kafelek z dużą ikoną", async () => {

@@ -32,7 +32,7 @@ interface ComposerHeaderProps {
  * Nagłówek kompozytora (reviza #187): strzałka powrotu i tytuł. Rysuje go forma,
  * więc tworzenie i edycja posta mają identyczny nagłówek (#251).
  */
-export function ComposerHeader({ title, onBack, backLabel }: ComposerHeaderProps) {
+function ComposerHeader({ title, onBack, backLabel }: ComposerHeaderProps) {
 	return (
 		<div className="mb-2 flex items-center gap-4">
 			{onBack && (
@@ -118,7 +118,7 @@ interface ComposerToolbarProps {
  * linii (mobile też, krótkie napisy na małych ekranach) i jedna ukryta wybierarka.
  * „Dodaj załączniki” otwiera od razu wybierarkę plików — bez osobnych okien.
  */
-export function ComposerToolbar({
+function ComposerToolbar({
 	onPickAttachments,
 	onAddPoll,
 	pollUnavailableReason,
@@ -175,7 +175,7 @@ export function ComposerToolbar({
 	);
 }
 
-export interface ComposerSubmitButtonProps {
+interface ComposerSubmitButtonProps {
 	isSubmitting: boolean;
 	canSubmit: boolean;
 	/** Postęp wgrywania wideo — label „Wideo 1/2 — 45%”. */
@@ -200,7 +200,7 @@ export type ComposerProgressProps = Partial<
  * postępu, biały Loader i napis wg fazy (zdjęcia/wideo); nad przyciskiem, przy
  * wolnym łączu, ostrzeżenie, które nie blokuje wysyłki.
  */
-export function ComposerSubmitButton({
+function ComposerSubmitButton({
 	isSubmitting,
 	canSubmit,
 	uploadProgress,

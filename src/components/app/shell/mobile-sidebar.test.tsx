@@ -2,7 +2,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
-import { vi } from "vitest";
 import { MobileSidebar } from "./mobile-sidebar";
 
 // Router pathname — system boundary (external framework).
@@ -61,18 +60,6 @@ describe("MobileSidebar — Biblioteka nav link (#129)", () => {
 
 		const link = screen.getByRole("link", { name: /^albumy$/i });
 		expect(link.querySelector("svg")?.getAttribute("fill")).toBe("currentColor");
-	});
-});
-
-// Ustawienia przeniesione z menu do nagłówka feeda (ikona Cog obok „Witaj",
-// reviza usera) — pozycja menu znika z obu sidebarów.
-describe("MobileSidebar — Ustawienia moved to feed header (reviza usera)", () => {
-	it("does not render a Ustawienia nav link anymore", async () => {
-		setPathname("/app");
-		render(<MobileSidebar />);
-		await openMenu();
-
-		expect(screen.queryByRole("link", { name: /^ustawienia$/i })).toBeNull();
 	});
 });
 

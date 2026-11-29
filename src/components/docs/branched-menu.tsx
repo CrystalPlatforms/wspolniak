@@ -10,19 +10,19 @@ import React, {
 // vendored from react-bits BranchedMenu (F5 #208), adapted: @hugeicons swapped for the project icon set (icon props are ReactNode; caller renders <Icon />), CSS split out to branched-menu.css. Animated branch lines unchanged.
 import "./branched-menu.css";
 
-export interface BranchedMenuChild {
+interface BranchedMenuChild {
 	value: string;
 	label: string;
 	icon?: ReactNode;
 }
 
-export interface BranchedMenuItem {
+interface BranchedMenuItem {
 	label: string;
 	value?: string;
 	children?: BranchedMenuChild[];
 }
 
-export interface BranchedMenuProps {
+interface BranchedMenuProps {
 	items?: BranchedMenuItem[];
 	defaultOpen?: number | number[];
 	defaultActive?: string;

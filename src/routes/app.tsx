@@ -56,8 +56,8 @@ function AppLayout() {
 	return (
 		<>
 			{/* Splash (reviza): montowany w /app — sesja SSR zna imię usera, więc
-			    splash od pierwszej klatki z „Witaj <name>"; znika w chwili hydratacji
-			    (SPLASH_MIN_MS = 0). Ekran Loadera niżej to ścieżka bez SSR-cache. */}
+			    splash od pierwszej klatki z „Witaj <name>"; znika w chwili hydratacji.
+			    Ekran Loadera niżej to ścieżka bez SSR-cache. */}
 			<BootSplash name={session.name} />
 			<PwaShell>
 				<DesktopSidebar />

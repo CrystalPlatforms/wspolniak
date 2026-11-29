@@ -29,7 +29,7 @@ export type PostVideoEntry = z.infer<typeof postVideoSchema>;
  * Limity odziedziczone z ankiet czatowych (PRD #240). Max 1 ankieta na post —
  * to cała kolumna JSONB, nie osobna tabela.
  */
-export const MAX_POLL_OPTIONS = 6;
+const MAX_POLL_OPTIONS = 6;
 
 export const postPollSchema = z.object({
 	question: z

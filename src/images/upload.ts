@@ -8,7 +8,7 @@ import { compressImage } from "@/images/compress";
  */
 
 /** Twardy limit czasu szybkiego requestu JSON (batch upload-urls, create-post) w ms. */
-export const UPLOAD_TIMEOUT_MS = 7000;
+const UPLOAD_TIMEOUT_MS = 7000;
 
 /** Postęp uploadu jednego zdjęcia — z realnych bajtów transferu (nie szacunku). */
 export interface ImageUploadProgress {
@@ -46,19 +46,19 @@ interface UploadStageTelemetry {
  * w twardy limit. 2 daje pipelining: kompresja N+1 w Web Workerze podczas
  * gdy N leci po sieci.
  */
-export const IMAGE_UPLOAD_CONCURRENCY = 2;
+const IMAGE_UPLOAD_CONCURRENCY = 2;
 
 /**
  * Próg „wolnego łącza" (B/s) z realnej przepustowości transferu (issue #203).
  * 100 KB/s = wolne LTE/dziwne Wi-Fi; szerokopasmowe ma rzędy wielkości więcej.
  */
-export const SLOW_LINK_THRESHOLD_BPS = 100_000;
+const SLOW_LINK_THRESHOLD_BPS = 100_000;
 
 /**
  * Min. okno pomiaru (ms) zanim oceniamy przepustowość — wczesne progress eventy
  * (TCP slow start) zawyżają/zaniżają pomiar.
  */
-export const SLOW_LINK_MIN_SAMPLE_MS = 2_000;
+const SLOW_LINK_MIN_SAMPLE_MS = 2_000;
 
 /** Kroki flow — trafiają do szczegółów błędu i raportu nieudanego uploadu. */
 export type UploadStep =

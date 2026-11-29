@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
 
 // Strażnik zamiany ikon na Tabler (GH #230). AC z issue: brak importów ze
 // starej biblioteki, wszystkie ikony z Tabler Icons. Test czyta źródła

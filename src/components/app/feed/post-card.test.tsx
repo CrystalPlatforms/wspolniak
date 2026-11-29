@@ -8,7 +8,8 @@
  *   etap reactions widoczny (kolejność photos-po-reactions wymuszona per zdjęcie).
  * - Warm (settled=true od montażu): wygląd jak przed #145 — pełna treść od razu.
  * - Wideo odsłania się z etapem photos (bez własnego szkieletu — P5 dorobi).
- * - `useBootSettled` mockujemy jako granicę czasu; jego timery mają testy w boot-splash.
+ * - `useBootSettled` mockujemy jako granicę fazy bootu; jego zachowanie ma testy
+ *   w boot-splash.test.tsx.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -26,8 +27,8 @@ vi.mock("@/components/app/shell/boot-splash", () => ({
 // PostCard renderuje Link (TanStack Router) — nawigacja kliencka do posta bez
 // przeładowania dokumentu (#164). W testach karty wystarczy passthrough na <a>
 // z rozwiązanymi params/hash; samo kliknięcie nawigacyjne testuje osobny plik
-// post-card.navigation.test.tsx (prawdziwy router). useNavigate — „Wspomnij na
-// czacie" (F5 #218) w rogu cudzych postów; tu tylko stub bez nawigacji.
+// post-card.navigation.test.tsx (prawdziwy router). useNavigate — PostActions
+// nawiguje po mutacji; tu tylko stub bez nawigacji.
 vi.mock("@tanstack/react-router", () => ({
 	Link: ({
 		to,

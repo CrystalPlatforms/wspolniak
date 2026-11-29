@@ -11,7 +11,7 @@ export type { MemberOption };
  * odświeżania), współdzielone przez dropdown komentarza i edytor opisu.
  * Błąd pobrania = pusta lista.
  */
-export function useMembers(): MemberOption[] {
+function useMembers(): MemberOption[] {
 	const { data } = useQuery({
 		queryKey: memberKeys.all,
 		queryFn: () => fetchMembers(),

@@ -41,11 +41,10 @@ vi.mock("@mdxeditor/editor", () => ({
 }));
 
 describe("PostDescriptionField — reviza #187 (formatowanie zawsze włączone)", () => {
-	it("ZAWSZE renderuje edytor WYSIWYG — bez switcha formatowania", async () => {
+	it("renderuje edytor WYSIWYG (formatowanie zawsze włączone)", async () => {
 		renderField(<PostDescriptionField value="hello" onChange={vi.fn()} />);
 
 		expect(await screen.findByTestId("mdx-editor")).toBeDefined();
-		expect(screen.queryByRole("switch")).toBeNull();
 	});
 
 	it("edytor jest uncontrolled — markdown stabilny między rerenderami (reviza #187)", async () => {

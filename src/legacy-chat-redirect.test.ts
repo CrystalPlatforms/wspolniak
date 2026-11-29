@@ -8,7 +8,6 @@
  * `Route.options` — publiczne API TanStack Router z konfiguracją trasy.
  */
 import { isRedirect } from "@tanstack/react-router";
-import { describe, expect, it } from "vitest";
 import { Route } from "@/routes/app/chat";
 
 describe("stare URL-e czatu → redirect na feed (#245)", () => {

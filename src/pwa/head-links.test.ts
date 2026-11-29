@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
 import { pwaIconLinks } from "./head-links";
 
 const PUBLIC_DIR = resolve(__dirname, "../../public");

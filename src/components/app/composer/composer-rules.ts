@@ -184,7 +184,7 @@ export function splitAttachmentFiles(incoming: File[], counts: AttachmentCounts)
 }
 
 /** Komunikat dla posta bez treści — ten sam przy tworzeniu i edycji (#251). */
-export const EMPTY_POST_MESSAGE = "Dodaj tekst, załączniki, ankietę albo położenie";
+const EMPTY_POST_MESSAGE = "Dodaj tekst, załączniki, ankietę albo położenie";
 
 /** Co liczy się jako treść posta — do aktywności przycisku i sprawdzenia przy wysyłce. */
 export interface ComposerContent {
@@ -209,12 +209,12 @@ export function hasComposerContent(content: ComposerContent): boolean {
 }
 
 /** Komunikat o za dużym zdjęciu (issue #200) — klik podglądu otwiera dialog zmniejszania. */
-export function oversizedImageMessage(fileName: string): string {
+function oversizedImageMessage(fileName: string): string {
 	return `Zdjęcie "${fileName}" jest za duże. Kliknij jego podgląd i zmniejsz je, albo usuń je przed publikacją.`;
 }
 
 /** Komunikat o za długim opisie (limit znaków z serwerowego schematu posta). */
-export function descriptionTooLongMessage(length: number): string {
+function descriptionTooLongMessage(length: number): string {
 	return `Tekst posta jest za długi. Limit to ${MAX_DESCRIPTION_LENGTH} znaków, wpisanych: ${length}`;
 }
 

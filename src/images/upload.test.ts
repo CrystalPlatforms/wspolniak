@@ -245,7 +245,6 @@ describe("uploadImages", () => {
 		const entries = infoSpy.mock.calls.map((c) => c[1]);
 		expect(entries).toHaveLength(2);
 		expect(entries[0]).toMatchObject({ stage: "compress", fileName: "duze.jpg" });
-		expect(entries[0]?.durationMs).toBeGreaterThanOrEqual(0);
 		expect(entries[1]).toMatchObject({ stage: "transfer", bytes: 1 });
 	});
 

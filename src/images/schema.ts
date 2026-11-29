@@ -8,5 +8,3 @@ import { z } from "zod";
 export const batchUploadUrlSchema = z.object({
 	count: z.number().int().nonnegative(),
 });
-
-export type BatchUploadUrlRequest = z.infer<typeof batchUploadUrlSchema>;

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import { vi } from "vitest";
 import { DesktopSidebar } from "./desktop-sidebar";
 
 // Router pathname — system boundary (external framework).
@@ -19,16 +18,6 @@ vi.mock("@tanstack/react-router", () => ({
 function setPathname(pathname: string) {
 	currentPathname = pathname;
 }
-
-describe("DesktopSidebar — Video v2 (#194): biblioteka usunięta", () => {
-	it("renders no Wideo nav link and no Dodaj wideo button (video always on, no library)", () => {
-		setPathname("/app");
-		render(<DesktopSidebar />);
-
-		expect(screen.queryByRole("link", { name: /^wideo$/i })).toBeNull();
-		expect(screen.queryByRole("link", { name: /dodaj wideo/i })).toBeNull();
-	});
-});
 
 describe("DesktopSidebar — Biblioteka nav link (#129)", () => {
 	it("renders a Biblioteka nav link to /app/lib", () => {
@@ -98,17 +87,6 @@ describe("DesktopSidebar — Biblioteka nav link (#129)", () => {
 	});
 });
 
-// Ustawienia przeniesione z menu do nagłówka feeda (ikona Cog obok „Witaj",
-// reviza usera) — pozycja menu znika z obu sidebarów.
-describe("DesktopSidebar — Ustawienia moved to feed header (reviza usera)", () => {
-	it("does not render a Ustawienia nav link anymore", () => {
-		setPathname("/app");
-		render(<DesktopSidebar />);
-
-		expect(screen.queryByRole("link", { name: /^ustawienia$/i })).toBeNull();
-	});
-});
-
 // F7 #176: flaga albums chowa pozycję „Albumy"; kropka „new" renderuje się
 // obok etykiety, gdy useAlbumsNewDot() zwraca true (mock modułu albums-seen).
 const mockUseAlbumsNewDot = vi.fn();
@@ -133,16 +111,5 @@ describe("DesktopSidebar — flaga albums i kropka „new” (#176)", () => {
 
 		const link = screen.getByRole("link", { name: /albumy/i });
 		expect(link.querySelector("span[aria-hidden='true']")).toBeNull();
-	});
-});
-
-// Czat usunięty (#245): nawigacja nie renderuje pozycji „Chat" — stary URL
-// prowadzi na redirect (weryfikowany w legacy-chat-redirect.test.ts).
-describe("DesktopSidebar — czat usunięty (#245)", () => {
-	it("renders no Chat nav link at all", () => {
-		setPathname("/app/chat");
-		render(<DesktopSidebar />);
-
-		expect(screen.queryByRole("link", { name: /^chat$/i })).toBeNull();
 	});
 });

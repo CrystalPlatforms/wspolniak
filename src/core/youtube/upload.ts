@@ -49,7 +49,7 @@ export async function startResumableUpload(
 	return { sessionUrl };
 }
 
-export interface YoutubeThumbnails {
+interface YoutubeThumbnails {
 	default?: { url: string };
 	medium?: { url: string };
 	high?: { url: string };

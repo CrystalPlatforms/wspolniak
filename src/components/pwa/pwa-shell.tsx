@@ -25,16 +25,20 @@ export function PwaShell({ children }: { children: React.ReactNode }) {
 
 	useEffect(() => {
 		if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-		// SW tylko na produkcji: w dev cache'ował bundlę Vite i po hot-reloadach
-		// serwował nieistniejące chunki („Failed to fetch dynamically imported
-		// module"). W dev dodatkowo automatycznie wyrejestrujemy stare workery,
-		// żeby nikt nie musiał robić tego ręcznie w DevTools.
-		if (import.meta.env.DEV) {
+		// Wyrejestrowanie wszystkich service workerów (bez czyszczenia cache).
+		const unregisterAll = () => {
 			void navigator.serviceWorker.getRegistrations().then((registrations) => {
 				for (const registration of registrations) {
 					void registration.unregister();
 				}
 			});
+		};
+		// SW tylko na produkcji: w dev cache'ował bundlę Vite i po hot-reloadach
+		// serwował nieistniejące chunki („Failed to fetch dynamically imported
+		// module"). W dev dodatkowo automatycznie wyrejestrujemy stare workery,
+		// żeby nikt nie musiał robić tego ręcznie w DevTools.
+		if (import.meta.env.DEV) {
+			unregisterAll();
 			return;
 		}
 		// Powłoka Androida (#225/#226): wrapper nie potrzebuje offline-cache PWA,
@@ -42,11 +46,7 @@ export function PwaShell({ children }: { children: React.ReactNode }) {
 		// module script failed"). Wyrejestrowanie + czyszczenie cache powoduje, że
 		// kolejne uruchomienie apki zawsze widzi świeży kod z serwera.
 		if (isAndroidWrapper()) {
-			void navigator.serviceWorker.getRegistrations().then((registrations) => {
-				for (const registration of registrations) {
-					void registration.unregister();
-				}
-			});
+			unregisterAll();
 			void caches.keys().then((keys) => {
 				for (const key of keys) void caches.delete(key);
 			});

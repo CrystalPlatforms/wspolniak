@@ -21,9 +21,9 @@ export const albumKeys = {
 export const albumUrl = (id: string) => `/api/app/albums/${id}`;
 
 /** Element albumu z API — wiersz `album_items` z datą zserializowaną do ISO. */
-export type AlbumItemDto = Omit<AlbumItem, "createdAt"> & { createdAt: string };
+type AlbumItemDto = Omit<AlbumItem, "createdAt"> & { createdAt: string };
 
-export type AlbumDetailDto = Omit<Album, "createdAt"> & {
+type AlbumDetailDto = Omit<Album, "createdAt"> & {
 	createdAt: string;
 	items: AlbumItemDto[];
 };
