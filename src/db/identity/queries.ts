@@ -92,6 +92,7 @@ export async function getActiveAdmin(): Promise<User | null> {
 		.select()
 		.from(users)
 		.where(and(eq(users.role, "admin"), isNull(users.deletedAt)))
+		.orderBy(asc(users.createdAt))
 		.limit(1);
 
 	return firstRow(rows);

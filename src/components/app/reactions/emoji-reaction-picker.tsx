@@ -12,7 +12,7 @@ import {
 	useState,
 } from "react";
 import { createPortal } from "react-dom";
-import type { ReactionType } from "@/db/post-reactions/table";
+import type { ReactionType } from "@/db/post-reactions/reaction-types";
 import { cn } from "@/lib/utils";
 import { AppleEmoji } from "./apple-emoji";
 import { MAX_PARTICLES, makeParticles, type Particle } from "./emoji-burst";

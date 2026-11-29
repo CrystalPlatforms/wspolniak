@@ -4,6 +4,7 @@ import { and, asc, count, desc, eq, gte, inArray, isNull, not, sql } from "drizz
 import { users } from "@/db/identity/table";
 import { firstRow, requireRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
+import { utcDayStart } from "@/lib/time";
 import type { PostLocationPayload, PostPollPayload, PostVideoEntry } from "./schema";
 import { postImages, posts } from "./table";
 
@@ -266,14 +267,12 @@ export async function softDeletePost(id: string): Promise<Post | null> {
 	return firstRow(rows);
 }
 
+/** Limit dzienny posta liczy okno od północy UTC — ta sama granica co limit wideo (lib/time). */
 export async function countUserPostsToday(userId: string): Promise<number> {
-	const startOfDay = new Date();
-	startOfDay.setHours(0, 0, 0, 0);
-
 	const rows = await getDb()
 		.select({ count: count() })
 		.from(posts)
-		.where(and(eq(posts.authorId, userId), gte(posts.createdAt, startOfDay)));
+		.where(and(eq(posts.authorId, userId), gte(posts.createdAt, utcDayStart(new Date()))));
 
 	return firstRow(rows)?.count ?? 0;
 }

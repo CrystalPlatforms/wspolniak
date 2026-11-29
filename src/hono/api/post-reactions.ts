@@ -6,10 +6,10 @@ import {
 	getReactionCounts,
 	getReactionsWithUsers,
 	getUserReaction,
-	type ReactionTarget,
 	upsertReaction,
 	upsertReactionSchema,
 } from "@/db/post-reactions";
+import type { ReactionTarget } from "@/db/post-reactions/reaction-types";
 import { getPostById } from "@/db/posts";
 import { createAuthedApi } from "@/hono/factory";
 import { orNotFound, parseJson } from "@/hono/http";

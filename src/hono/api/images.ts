@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { AppError } from "@/core/errors";
 import { createAuthedApi } from "@/hono/factory";
 import { parseJson } from "@/hono/http";
 import { getImageUrl } from "@/images/client";
@@ -33,7 +34,7 @@ imagesEndpoint.get("/:cfImageId/download", async (c) => {
 		}),
 	);
 	if (!upstream.ok || !upstream.body) {
-		return c.json({ error: "Image not found" }, upstream.status === 404 ? 404 : 502);
+		throw new AppError("Image not found", upstream.status === 404 ? 404 : 502);
 	}
 
 	const headers = new Headers();

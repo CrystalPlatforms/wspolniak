@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { AppError } from "@/core/errors";
 import {
 	deleteSubscriptionByEndpoint,
 	saveSubscription,
@@ -38,7 +39,7 @@ const pushEndpoint = createHono();
 pushEndpoint.get("/vapid-key", (c) => {
 	const key = c.env.VAPID_PUBLIC_KEY;
 	if (!key) {
-		return c.json({ error: "Push not configured" }, 503);
+		throw new AppError("Push not configured", 503);
 	}
 	return c.json({ data: { publicKey: key } });
 });

@@ -2,8 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { fetchReactionCounts, type ReactionCounts, reactionKeys } from "@/api/reactions";
-import type { ReactionTarget } from "@/db/post-reactions/queries";
-import type { ReactionType } from "@/db/post-reactions/reaction-types";
+import type { ReactionTarget, ReactionType } from "@/db/post-reactions/reaction-types";
 import { cn } from "@/lib/utils";
 import { AppleEmoji } from "./apple-emoji";
 import { ReactionsDialog } from "./post-who-reacted";

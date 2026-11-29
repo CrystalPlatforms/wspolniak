@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { z } from "zod";
-import { reactionTypes } from "./table";
+import { reactionTypes } from "./reaction-types";
 
 /** Body `PUT/POST …/reactions` — jeden z dozwolonych typów reakcji. */
 export const upsertReactionSchema = z.object({

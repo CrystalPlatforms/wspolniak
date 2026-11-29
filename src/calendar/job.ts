@@ -9,6 +9,7 @@ import {
 	claimReminder,
 	findEventsByDayMonth,
 	type ReminderType,
+	releaseReminder,
 } from "@/db/calendar";
 import { getActiveAdmin } from "@/db/identity";
 import { createPost } from "@/db/posts";
@@ -37,8 +38,10 @@ export function composeWeekBeforeText(event: CalendarEventText): string {
 /**
  * Przetwarza jeden koszyk przypomnień: dla każdego wydarzenia atomowo zgłasza
  * roszczenie (claimReminder) i — gdy się uda — tworzy post od admina, a po jego
- * utworzeniu odpala (jeśli podano) powiadomienie push. Błędy per wydarzenie izolowane
- * (awaria jednego nie przerywa pozostałych — cron dowiezie resztę).
+ * utworzeniu odpala (jeśli podano) powiadomienie push. Błędy per wydarzenie
+ * izolowane (awaria jednego nie przerywa pozostałych). Po awarii roszczenie
+ * jest zdejmowane: przypomnienie nie może utrwalić się jako "wysłane", gdy
+ * post nie powstał — kolejny bieg ponowi próbę.
  */
 async function processBasket(
 	events: CalendarEvent[],
@@ -54,7 +57,11 @@ async function processBasket(
 			if (!claimedRow) continue;
 			const { post } = await createPost({ authorId: adminId, description: compose(evt) });
 			notify?.(post.id);
-		} catch {}
+		} catch (error) {
+			// biome-ignore lint/suspicious/noConsole: bez tego przypomnienie znika bez śladu w logach crona
+			console.error("[calendar] reminder failed, claim released for retry", evt.id, type, error);
+			await releaseReminder(evt.id, type, firedFor);
+		}
 	}
 }
 

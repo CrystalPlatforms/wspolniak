@@ -7,6 +7,7 @@ vi.mock("@/db/identity", () => ({
 vi.mock("@/db/calendar", () => ({
 	findEventsByDayMonth: vi.fn(),
 	claimReminder: vi.fn(),
+	releaseReminder: vi.fn(),
 }));
 vi.mock("@/db/posts", () => ({
 	createPost: vi.fn(),
@@ -17,7 +18,7 @@ vi.mock("@/core/notify", () => ({
 
 import { notifyNewPost } from "@/core/notify";
 import type { CalendarEvent } from "@/db/calendar";
-import { claimReminder, findEventsByDayMonth } from "@/db/calendar";
+import { claimReminder, findEventsByDayMonth, releaseReminder } from "@/db/calendar";
 import type { User } from "@/db/identity";
 import { getActiveAdmin } from "@/db/identity";
 import { createPost } from "@/db/posts";
@@ -26,6 +27,7 @@ import { composeOnDayText, composeWeekBeforeText } from "./job";
 const mockGetActiveAdmin = vi.mocked(getActiveAdmin);
 const mockFindEvents = vi.mocked(findEventsByDayMonth);
 const mockClaimReminder = vi.mocked(claimReminder);
+const mockReleaseReminder = vi.mocked(releaseReminder);
 const mockCreatePost = vi.mocked(createPost);
 const mockNotifyNewPost = vi.mocked(notifyNewPost);
 
@@ -184,11 +186,23 @@ describe("runCalendarJob", () => {
 		eventsByDayMonth({ "14-7": [e1, e2] });
 		mockClaimReminder.mockResolvedValue(claimed());
 		mockCreatePost.mockRejectedValueOnce(new Error("boom"));
+		// Drugie wydarzenie przechodzi w całości (post powstaje) — izolacja po jednej awarii.
+		mockCreatePost.mockResolvedValue({ post: { id: "p-2" }, images: [] } as unknown as Awaited<
+			ReturnType<typeof createPost>
+		>);
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 		const { runCalendarJob } = await import("./job");
 
 		await expect(runCalendarJob(now)).resolves.toBeUndefined();
 
 		expect(mockCreatePost).toHaveBeenCalledTimes(2); // second event still processed
+		// Awaria nie utrwala roszczenia — kolejny bieg może spróbować ponownie.
+		expect(mockReleaseReminder).toHaveBeenCalledExactlyOnceWith(
+			"evt-1",
+			"on_day",
+			expect.any(Date),
+		);
+		consoleError.mockRestore();
 	});
 
 	it("creates a 'Za tydzień' post for an event 7 days ahead (week_before basket)", async () => {

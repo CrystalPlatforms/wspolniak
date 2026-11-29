@@ -86,3 +86,23 @@ export async function claimReminder(
 
 	return firstRow(rows);
 }
+
+/**
+ * Zdejmuje roszczenie — po awarii tworzenia posta przypomnienie nie może
+ * zostać utrwalone jako "wysłane" (kolejny bieg crona / trigger ręczny ponowi).
+ */
+export async function releaseReminder(
+	eventId: string,
+	type: ReminderType,
+	firedFor: Date,
+): Promise<void> {
+	await getDb()
+		.delete(calendarReminderLog)
+		.where(
+			and(
+				eq(calendarReminderLog.eventId, eventId),
+				eq(calendarReminderLog.type, type),
+				eq(calendarReminderLog.firedFor, firedFor),
+			),
+		);
+}

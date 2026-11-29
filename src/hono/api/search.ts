@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { AppError } from "@/core/errors";
 import { searchAlbums } from "@/db/albums";
 import { searchComments } from "@/db/comments";
 import { searchPosts } from "@/db/posts";
@@ -11,7 +12,7 @@ const searchEndpoint = createAuthedApi();
 searchEndpoint.get("/", async (c) => {
 	const q = (c.req.query("q") ?? "").trim();
 	if (!q || q.length > 200) {
-		return c.json({ error: "Podaj frazę do wyszukania" }, 400);
+		throw new AppError("Podaj frazę do wyszukania", 400);
 	}
 
 	const [posts, comments, albums] = await Promise.all([

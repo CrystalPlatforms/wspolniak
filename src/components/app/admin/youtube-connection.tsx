@@ -2,6 +2,7 @@
 
 import { IconBrandYoutube } from "@tabler/icons-react";
 import type { YoutubeConnectionStatus } from "@/api/admin";
+import { youtubeOAuthStartUrl } from "@/api/video";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Loader } from "@/components/ui/loader";
@@ -69,7 +70,7 @@ export function YoutubeConnection({
 						Brak połączenia — filmy wymagają kanału YouTube.
 					</p>
 					<Button size="sm" asChild>
-						<a href="/api/video/oauth/start">Połącz YouTube</a>
+						<a href={youtubeOAuthStartUrl()}>Połącz YouTube</a>
 					</Button>
 				</div>
 			)}

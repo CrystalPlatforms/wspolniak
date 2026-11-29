@@ -7,8 +7,7 @@ import {
 	setReaction,
 	unsetReaction,
 } from "@/api/reactions";
-import type { ReactionTarget } from "@/db/post-reactions/queries";
-import type { ReactionType } from "@/db/post-reactions/reaction-types";
+import type { ReactionTarget, ReactionType } from "@/db/post-reactions/reaction-types";
 import { EmojiReactionPicker } from "./emoji-reaction-picker";
 
 interface EmojiReactionsProps {

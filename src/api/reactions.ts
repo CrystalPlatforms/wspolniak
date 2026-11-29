@@ -3,8 +3,11 @@ import { api } from "@/api/client";
 import { commentUrl } from "@/api/comments";
 import { postUrl } from "@/api/posts";
 import type { Serialized } from "@/api/serialized";
-import type { ReactionTarget, ReactionWithUser } from "@/db/post-reactions/queries";
-import type { ReactionType } from "@/db/post-reactions/reaction-types";
+import type {
+	ReactionTarget,
+	ReactionType,
+	ReactionWithUser,
+} from "@/db/post-reactions/reaction-types";
 import type { UpsertReactionRequest } from "@/db/post-reactions/schema";
 
 function targetKey(target: ReactionTarget): readonly string[] {

@@ -297,15 +297,16 @@ describe("countUserPostsToday", () => {
 		vi.useRealTimers();
 	});
 
-	it("counts the author's posts since the runtime's local midnight", async () => {
-		vi.setSystemTime(new Date(2026, 6, 14, 12));
-		const midnight = new Date(2026, 6, 14, 0, 0, 0, 0);
+	it("counts the author's posts since UTC midnight, regardless of the runtime timezone", async () => {
+		// 2026-07-14 12:00 UTC; północ UTC tego dnia i post tuż przed nią.
+		vi.setSystemTime(new Date("2026-07-14T12:00:00Z"));
+		const utcMidnight = new Date("2026-07-14T00:00:00Z");
 		const author = await seedUser();
 		const other = await seedUser({ name: "Inna" });
-		await seedPost({ authorId: author.id, createdAt: midnight });
-		await seedPost({ authorId: author.id, createdAt: new Date(midnight.getTime() - 1) });
-		await seedPost({ authorId: author.id, createdAt: new Date(2026, 6, 13, 18) });
-		await seedPost({ authorId: other.id, createdAt: midnight });
+		await seedPost({ authorId: author.id, createdAt: utcMidnight });
+		await seedPost({ authorId: author.id, createdAt: new Date(utcMidnight.getTime() - 1) });
+		await seedPost({ authorId: author.id, createdAt: new Date("2026-07-13T23:30:00Z") });
+		await seedPost({ authorId: other.id, createdAt: utcMidnight });
 
 		expect(await countUserPostsToday(author.id)).toBe(1);
 		expect(await countUserPostsToday(other.id)).toBe(1);

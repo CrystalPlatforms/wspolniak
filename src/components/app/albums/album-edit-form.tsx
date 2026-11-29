@@ -11,7 +11,7 @@ import {
 	removeAlbumItem,
 	updateAlbum,
 } from "@/api/albums";
-import { apiErrorMessage } from "@/api/client";
+import { ApiError, apiErrorMessage } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -41,7 +41,9 @@ const DELETE_FAILURE = {
 };
 const REMOVE_ITEM_FAILURE = "Nie udało się usunąć elementu z albumu";
 
-/** Uruchamia krok zapisu; null = sukces, inaczej polski komunikat błędu tego kroku. */
+/** Uruchamia krok zapisu; null = sukces, inaczej polski komunikat błędu tego kroku.
+ *  Komunikat serwera (np. „Tytuł jest wymagany") przechodzi dalej — generyczne
+ *  „Validation failed" i błędy sieciowe dostają polski fallback. */
 async function runStep(
 	run: () => Promise<unknown>,
 	messages: { forbidden: string; fallback: string },
@@ -50,6 +52,13 @@ async function runStep(
 		await run();
 		return null;
 	} catch (error) {
+		if (
+			error instanceof ApiError &&
+			error.status !== 403 &&
+			error.message !== "Validation failed"
+		) {
+			return error.message;
+		}
 		return apiErrorMessage(error, messages);
 	}
 }

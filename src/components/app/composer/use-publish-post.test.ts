@@ -522,9 +522,11 @@ describe("createPost", () => {
 		expect(error).toBeInstanceOf(UploadFlowError);
 		const flowError = error as UploadFlowError;
 		expect(flowError.kind).toBe("http");
-		expect(flowError.message).toBe("Validation failed");
+		// Generyczne "Validation failed" zostaje przepisane na polski komunikat;
+		// surowa treść serwera ląduje w detailu (diagnostyka).
+		expect(flowError.message).toBe("Nie udało się utworzyć posta");
 		expect(flowError.detail).toBe(
-			"HTTP 400 — description: Too big: expected string to have <=2000 characters",
+			"HTTP 400 — Validation failed — description: Too big: expected string to have <=2000 characters",
 		);
 	});
 

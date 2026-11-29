@@ -261,11 +261,18 @@ export async function createPost(
 
 	if (!res.ok) {
 		const apiError = await apiErrorFromResponse(res);
+		// Główny komunikat zostaje po polsku (jak dotąd); przyczyna serwera idzie do detali.
+		// Wyjątek: komunikaty serwera, które same są po polsku i konkretne (limit dzienny).
+		const serverMessage = apiError.message.startsWith("Validation failed")
+			? undefined
+			: apiError.message;
 		throw new UploadFlowError(
 			"create-post",
 			"http",
-			apiError.message,
-			[`HTTP ${apiError.status}`, fieldErrorsText(apiError.details)].filter(Boolean).join(" — "),
+			serverMessage ?? "Nie udało się utworzyć posta",
+			[`HTTP ${apiError.status}`, apiError.message, fieldErrorsText(apiError.details)]
+				.filter(Boolean)
+				.join(" — "),
 		);
 	}
 }

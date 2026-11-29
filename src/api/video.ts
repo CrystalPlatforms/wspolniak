@@ -5,6 +5,11 @@ import type { ConfirmVideoRequest, StartUploadRequest } from "@/db/video-uploads
 
 const videoUrl = (path: string) => `/api/video/${path}`;
 
+/** Adres startu OAuth YouTube — href linka „Połącz YouTube" w panelu admina. */
+export function youtubeOAuthStartUrl(): string {
+	return videoUrl("oauth/start");
+}
+
 /** Wideo po uploadzie — dane z YouTube osadzane w poście (#194). */
 export type UploadedVideo = ConfirmVideoRequest;
 

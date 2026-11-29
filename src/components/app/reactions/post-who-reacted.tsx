@@ -11,7 +11,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
-import type { ReactionTarget } from "@/db/post-reactions/queries";
+import type { ReactionTarget } from "@/db/post-reactions/reaction-types";
 import { AppleEmoji } from "./apple-emoji";
 import { REACTION_ORDER } from "./reaction-config";
 

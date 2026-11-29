@@ -11,20 +11,20 @@ import "./boot-splash.css";
  * stały (`false`), nie odczytuje stanu zewnętrznego — klasa zależna od hooka
  * musi się zgadzać z SSR HTML przy hydratacji (react-dom warning).
  */
-export function useBootReveal(): boolean {
-	const [ready, setReady] = useState(false);
+function useFirstEffectFlag(): boolean {
+	const [flag, setFlag] = useState(false);
 	useEffect(() => {
-		setReady(true);
+		setFlag(true);
 	}, []);
-	return ready;
+	return flag;
+}
+
+export function useBootReveal(): boolean {
+	return useFirstEffectFlag();
 }
 
 export function useBootSettled(): boolean {
-	const [settled, setSettled] = useState(false);
-	useEffect(() => {
-		setSettled(true);
-	}, []);
-	return settled;
+	return useFirstEffectFlag();
 }
 
 /**

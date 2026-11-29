@@ -40,7 +40,7 @@ postsEndpoint.post("/", async (c) => {
 
 	const todayCount = await countUserPostsToday(user.userId);
 	if (todayCount >= DAILY_POST_LIMIT) {
-		return c.json({ error: `Osiągnięto dzienny limit postów (${DAILY_POST_LIMIT})` }, 429);
+		throw new AppError(`Osiągnięto dzienny limit postów (${DAILY_POST_LIMIT})`, 429);
 	}
 
 	// Pliki (#243): klucze muszą istnieć w R2 (head) zanim post powstanie.

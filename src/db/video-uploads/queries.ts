@@ -2,19 +2,8 @@
 import { count, gte } from "drizzle-orm";
 import { firstRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
+import { utcDayStart } from "@/lib/time";
 import { videoUploadEvents } from "./table";
-
-/**
- * Północ UTC dla podanego momentu — dolna granica okna "dziś" limitu
- * DAILY_VIDEO_LIMIT (reset o północy UTC).
- *
- * Obliczana JAWNIE przez UTC (getUTC*), a nie `setHours(0,0,0,0)`, które używa
- * czasu lokalnego runtimeu — na Cloudflare Workers to przypadkiem UTC, ale
- * jawny UTC jest poprawny niezależnie od środowiska.
- */
-function utcDayStart(date: Date): Date {
-	return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-}
 
 /**
  * Liczba sesji uploadu otwartych dzisiaj (okno UTC, niezależne od TZ runtimeu).

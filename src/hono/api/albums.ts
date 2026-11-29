@@ -2,6 +2,7 @@
 import { downloadZip } from "client-zip";
 import { albumZipFilename } from "@/core/album-downloads";
 import { canManageAlbum } from "@/core/authorization";
+import { AppError } from "@/core/errors";
 import {
 	addAlbumItems,
 	addAlbumItemsSchema,
@@ -126,7 +127,7 @@ albumsEndpoint.patch("/:id", async (c) => {
 	const { title, coverItemId } = data;
 
 	if (coverItemId !== undefined && !detail.items.some((item) => item.id === coverItemId)) {
-		return c.json({ error: "Okładka musi być zdjęciem z tego albumu" }, 400);
+		throw new AppError("Okładka musi być zdjęciem z tego albumu", 400);
 	}
 
 	if (title !== undefined) {
@@ -190,7 +191,7 @@ albumsEndpoint.get("/:id/photos.zip", async (c) => {
 	const { items: photos, title } = await orNotFound(getAlbumById(c.req.param("id")));
 
 	if (photos.length === 0) {
-		return c.json({ error: "Ten album nie ma zdjęć do pobrania" }, 404);
+		throw new AppError("Ten album nie ma zdjęć do pobrania", 404);
 	}
 
 	const accountHash = c.env.CLOUDFLARE_IMAGES_ACCOUNT_HASH;

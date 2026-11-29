@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { AppError } from "@/core/errors";
 import { isFileLike, uploadPostFile } from "@/core/post-files";
 import { createAuthedApi } from "@/hono/factory";
 
@@ -16,10 +17,10 @@ postFilesEndpoint.post("/", async (c) => {
 	const formData = await c.req.formData();
 	const files = formData.getAll("file").filter(isFileLike);
 	if (files.length === 0) {
-		return c.json({ error: "Nie wybrano pliku" }, 400);
+		throw new AppError("Nie wybrano pliku", 400);
 	}
 	if (files.length > 1) {
-		return c.json({ error: "Tylko jeden plik na żądanie" }, 400);
+		throw new AppError("Tylko jeden plik na żądanie", 400);
 	}
 
 	const file = files[0];

@@ -4,26 +4,10 @@ import { and, count, eq, isNotNull, isNull } from "drizzle-orm";
 import { users } from "@/db/identity/table";
 import { firstRow, requireRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
-import { postReactions, type ReactionType } from "./table";
+import type { ReactionTarget, ReactionType, ReactionWithUser } from "./reaction-types";
+import { postReactions } from "./table";
 
 type PostReaction = InferSelectModel<typeof postReactions>;
-
-export type ReactionTarget =
-	| { kind: "post"; postId: string }
-	| { kind: "comment"; postId: string; commentId: string };
-
-export interface ReactionWithUser {
-	id: string;
-	postId: string;
-	commentId: string | null;
-	userId: string;
-	reactionType: ReactionType;
-	createdAt: Date;
-	updatedAt: Date;
-	user: {
-		name: string;
-	} | null;
-}
 
 interface UpsertReactionInput {
 	target: ReactionTarget;
