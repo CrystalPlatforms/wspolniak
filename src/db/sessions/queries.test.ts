@@ -3,6 +3,7 @@
 import { seedRow, seedUser, setupTestDb, testDb } from "@/test/db";
 import {
 	createSession,
+	deleteExpiredSessions,
 	findActiveSession,
 	findOrAdoptSession,
 	listActiveSessions,
@@ -201,15 +202,63 @@ describe("revokeAllActiveSessions", () => {
 		await seedSession(user.id, { revokedAt: NOW });
 		await seedSession((await seedUser()).id);
 
-		const count = await revokeAllActiveSessions(user.id, NOW);
+		const revokedIds = await revokeAllActiveSessions(user.id, NOW);
 
-		expect(count).toBe(2);
+		expect(revokedIds).toHaveLength(2);
 		const all = await testDb().select().from(sessions);
 		expect(all.filter((s) => s.userId === user.id && s.revokedAt === null)).toHaveLength(0);
 	});
 
 	it("is idempotent with zero live sessions", async () => {
 		const user = await seedUser();
-		expect(await revokeAllActiveSessions(user.id, NOW)).toBe(0);
+		expect(await revokeAllActiveSessions(user.id, NOW)).toEqual([]);
+	});
+});
+
+describe("deleteExpiredSessions", () => {
+	it("removes exactly the expired records and stale tombstones, keeping live sessions and fresh tombstones", async () => {
+		const user = await seedUser();
+		const active = await seedSession(user.id);
+		const freshTombstone = await seedSession(user.id, {
+			revokedAt: new Date(NOW.getTime() - DAY),
+		});
+		await seedSession(user.id, {
+			// wygasła wiekiem: utworzona 366 dni temu
+			createdAt: new Date(NOW.getTime() - (SESSION_MAX_AGE_DAYS + 1) * DAY),
+			lastActiveAt: new Date(NOW.getTime() - (SESSION_MAX_AGE_DAYS + 1) * DAY),
+		});
+		await seedSession(user.id, {
+			// wygasła bezczynnością: 100 dni życia, 61 dni bez aktywności
+			createdAt: new Date(NOW.getTime() - 100 * DAY),
+			lastActiveAt: new Date(NOW.getTime() - (SESSION_INACTIVITY_DAYS + 1) * DAY),
+		});
+		await seedSession(user.id, {
+			// stary nagrobek: odwołana ponad 365 dni temu
+			createdAt: new Date(NOW.getTime() - 500 * DAY),
+			lastActiveAt: new Date(NOW.getTime() - 400 * DAY),
+			revokedAt: new Date(NOW.getTime() - (SESSION_MAX_AGE_DAYS + 1) * DAY),
+		});
+
+		expect(await deleteExpiredSessions(NOW)).toBe(3);
+
+		const remainingIds = (await testDb().select().from(sessions)).map((s) => s.id).sort();
+		expect(remainingIds).toEqual([active.id, freshTombstone.id].sort());
+	});
+
+	it("leaves a session untouched one day before either expiry threshold", async () => {
+		const user = await seedUser();
+		const young = await seedSession(user.id, {
+			createdAt: new Date(NOW.getTime() - (SESSION_MAX_AGE_DAYS - 1) * DAY),
+			lastActiveAt: NOW,
+		});
+		const recentlyUsed = await seedSession(user.id, {
+			createdAt: new Date(NOW.getTime() - 200 * DAY),
+			lastActiveAt: new Date(NOW.getTime() - (SESSION_INACTIVITY_DAYS - 1) * DAY),
+		});
+
+		expect(await deleteExpiredSessions(NOW)).toBe(0);
+
+		const remainingIds = (await testDb().select().from(sessions)).map((s) => s.id).sort();
+		expect(remainingIds).toEqual([young.id, recentlyUsed.id].sort());
 	});
 });

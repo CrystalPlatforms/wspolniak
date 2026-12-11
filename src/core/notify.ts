@@ -138,3 +138,42 @@ export async function notifyMentions(env: Env, input: MentionsPush): Promise<voi
 		buildPushPayload({ type: "mention", actorName: input.actorName, postId: input.postId }),
 	);
 }
+
+interface SessionsRevokedPush {
+	userId: string;
+	/** Numery odwołanych sesji — dowiązane subskrypcje trafiają pod nie. */
+	sessionIds: string[];
+}
+
+/**
+ * Powiadomienie o zdalnym wylogowaniu (#264) — wspólna logika dla API członka i admina.
+ * Subskrypcja dowiązana do odwoływanej sesji dostaje „Twoje urządzenie zostało
+ * wylogowane", a po próbie wysyłki jest usuwana (best-effort — web push nie potwierdza
+ * doręczenia; konwencja sprzątania martwych subskrypcji). Sesje bez dowiązania →
+ * awaryjny broadcast „Jedno z Twoich urządzeń zostało wylogowane" do pozostałych
+ * subskrypcji osoby, żadna nieusunięta. VAPID nieskonfigurowany → cisza i sukces.
+ */
+export async function notifySessionsRevoked(env: Env, input: SessionsRevokedPush): Promise<void> {
+	const send = createPushSender(env, "session_revoked");
+	if (!send) return;
+
+	const ids = [...new Set(input.sessionIds)];
+	if (ids.length === 0) return;
+
+	const subscriptions = await getSubscriptionsByUserId(input.userId);
+	if (subscriptions.length === 0) return;
+
+	const idSet = new Set(ids);
+	const boundRevoked = subscriptions.filter((s) => s.sessionId !== null && idSet.has(s.sessionId));
+	const rest = subscriptions.filter((s) => !s.sessionId || !idSet.has(s.sessionId));
+	const boundSessionIds = new Set(boundRevoked.map((s) => s.sessionId));
+	const anyUnboundRevoked = ids.some((id) => !boundSessionIds.has(id));
+
+	if (boundRevoked.length > 0) {
+		await send(boundRevoked, buildPushPayload({ type: "session_revoked", current: true }));
+		await Promise.allSettled(boundRevoked.map((s) => deleteSubscriptionByEndpoint(s.endpoint)));
+	}
+	if (anyUnboundRevoked && rest.length > 0) {
+		await send(rest, buildPushPayload({ type: "session_revoked", current: false }));
+	}
+}

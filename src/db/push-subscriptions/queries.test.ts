@@ -22,7 +22,7 @@ const ENDPOINT = "https://web.push.apple.com/new-endpoint";
 async function seedSubscription(
 	userId: string,
 	endpoint: string,
-	overrides: { p256dh?: string; auth?: string } = {},
+	overrides: { p256dh?: string; auth?: string; sessionId?: string | null } = {},
 ) {
 	return seedRow(pushSubscriptions, {
 		id: crypto.randomUUID(),
@@ -30,6 +30,7 @@ async function seedSubscription(
 		endpoint,
 		p256dh: overrides.p256dh ?? "p1",
 		auth: overrides.auth ?? "a1",
+		...(overrides.sessionId !== undefined ? { sessionId: overrides.sessionId } : {}),
 	});
 }
 
@@ -99,6 +100,42 @@ describe("saveSubscription", () => {
 		expect(saved).toMatchObject({ userId: second.id, p256dh: "new", auth: "new" });
 		expect(await storedSubscriptions()).toEqual([saved]);
 	});
+
+	it("binds the subscription to the given session id", async () => {
+		const user = await seedUser();
+
+		const saved = await saveSubscription({
+			userId: user.id,
+			endpoint: ENDPOINT,
+			p256dh: "p1",
+			auth: "a1",
+			sessionId: "sess-1",
+		});
+
+		expect(saved.sessionId).toBe("sess-1");
+	});
+
+	it("refreshes the session binding when the same endpoint re-subscribes from a new session", async () => {
+		const user = await seedUser();
+		await saveSubscription({
+			userId: user.id,
+			endpoint: ENDPOINT,
+			p256dh: "p1",
+			auth: "a1",
+			sessionId: "sess-1",
+		});
+
+		const resaved = await saveSubscription({
+			userId: user.id,
+			endpoint: ENDPOINT,
+			p256dh: "p2",
+			auth: "a2",
+			sessionId: "sess-2",
+		});
+
+		expect(resaved.sessionId).toBe("sess-2");
+		expect(await storedSubscriptions()).toHaveLength(1);
+	});
 });
 
 describe("deleteSubscriptionByEndpoint", () => {
@@ -158,6 +195,7 @@ describe("getActiveSubscriptions", () => {
 			"endpoint",
 			"id",
 			"p256dh",
+			"sessionId",
 			"userId",
 		]);
 	});

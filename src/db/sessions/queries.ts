@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { InferSelectModel } from "drizzle-orm";
-import { and, desc, eq, gt, isNull, lt } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { firstRow, requireRow } from "@/db/rows";
 import { getDb } from "@/db/setup";
 import {
@@ -116,12 +116,41 @@ export async function revokeSession(
 	return firstRow(rows);
 }
 
-/** Odwołanie wszystkich aktywnych sesji użytkownika jednym aktem; zwraca liczbę odwołanych (idempotentne). */
-export async function revokeAllActiveSessions(userId: string, now: Date): Promise<number> {
+/** Odwołanie wszystkich aktywnych sesji użytkownika jednym aktem; zwraca numery odwołanych (idempotentne). */
+export async function revokeAllActiveSessions(userId: string, now: Date): Promise<string[]> {
 	const rows = await getDb()
 		.update(sessions)
 		.set({ revokedAt: now })
 		.where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)))
+		.returning({ id: sessions.id });
+	return rows.map((row) => row.id);
+}
+
+/**
+ * Higiena rejestru (#263): usuwa rekordy, które nie mogą już niczego chronić —
+ * wygasłe (365 dni od logowania albo 60 dni bez aktywności, te same progi co
+ * `isLive`) oraz nagrobki starsze niż maksymalny TTL ciasteczka (365 dni od
+ * odwołania — żadne ciasteczko o tym wieku nie jest już ważne). Aktywne sesje
+ * nietknięte. Zwraca liczbę usuniętych.
+ */
+export async function deleteExpiredSessions(now: Date): Promise<number> {
+	const rows = await getDb()
+		.delete(sessions)
+		.where(
+			or(
+				and(
+					isNull(sessions.revokedAt),
+					or(
+						lt(sessions.createdAt, new Date(now.getTime() - SESSION_MAX_AGE_DAYS * DAY_MS)),
+						lt(sessions.lastActiveAt, new Date(now.getTime() - SESSION_INACTIVITY_DAYS * DAY_MS)),
+					),
+				),
+				and(
+					isNotNull(sessions.revokedAt),
+					lt(sessions.revokedAt, new Date(now.getTime() - SESSION_MAX_AGE_DAYS * DAY_MS)),
+				),
+			),
+		)
 		.returning({ id: sessions.id });
 	return rows.length;
 }

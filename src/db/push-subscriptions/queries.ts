@@ -19,6 +19,8 @@ export async function saveSubscription(input: {
 	endpoint: string;
 	p256dh: string;
 	auth: string;
+	/** Numer sesji żądania (#264) — dowiązanie subskrypcji do urządzenia. */
+	sessionId?: string | null;
 }): Promise<PushSubscription> {
 	const db = getDb();
 	await db
@@ -35,7 +37,12 @@ export async function saveSubscription(input: {
 		.values({ id: crypto.randomUUID(), ...input })
 		.onConflictDoUpdate({
 			target: pushSubscriptions.endpoint,
-			set: { userId: input.userId, p256dh: input.p256dh, auth: input.auth },
+			set: {
+				userId: input.userId,
+				p256dh: input.p256dh,
+				auth: input.auth,
+				sessionId: input.sessionId ?? null,
+			},
 		})
 		.returning();
 

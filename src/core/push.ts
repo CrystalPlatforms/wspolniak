@@ -4,7 +4,8 @@ import type { DeliveryOutcome } from "@/db/push-delivery-events";
 type PushPayloadInput =
 	| { type: "new_post"; authorName: string; postId: string }
 	| { type: "new_comment"; authorName: string; postId: string; snippet: string }
-	| { type: "mention"; actorName: string; postId: string };
+	| { type: "mention"; actorName: string; postId: string }
+	| { type: "session_revoked"; current: boolean };
 
 export interface PushPayload {
 	title: string;
@@ -58,6 +59,15 @@ export function buildPushPayload(input: PushPayloadInput): PushPayload {
 				body: "",
 				icon: ICON,
 				url: `/app/post/${input.postId}`,
+			};
+		case "session_revoked":
+			return {
+				title: input.current
+					? "Twoje urządzenie zostało wylogowane"
+					: "Jedno z Twoich urządzeń zostało wylogowane",
+				body: "",
+				icon: ICON,
+				url: "/app",
 			};
 	}
 }

@@ -13,6 +13,7 @@ import {
 } from "@/db/calendar";
 import { getActiveAdmin } from "@/db/identity";
 import { createPost } from "@/db/posts";
+import { deleteExpiredSessions } from "@/db/sessions";
 import { addDaysPoland, polandCalendarDate, polandFiredFor } from "./timezone";
 
 interface CalendarEventText {
@@ -66,11 +67,33 @@ async function processBasket(
 }
 
 /**
- * Bieg crona kalendarza. Dla bieżącej daty w strefie Europe/Warsaw przetwarza dwa
- * koszyki: D-0 ("Dzisiaj") oraz D-7 ("Za tydzień" — dziś + 7 dni, z przełomem roku).
- * Brak aktywnego admina → pominięcie bez awarii. Gdy przekazano env+ctx, po utworzeniu
- * każdego posta odpalany jest push do rodziny w tle (waitUntil) — admin jako autor
- * nie dostaje powiadomienia o własnym poście, a bez VAPID w env push jest pomijany.
+ * Higiena rejestru sesji (#263) — doklejka na końcu dziennego joba. Awaria
+ * sprzątania jest logowana, ale nigdy nie wywraca pracy kalendarza ani joba.
+ */
+async function cleanupExpiredSessions(now: Date): Promise<void> {
+	try {
+		const removed = await deleteExpiredSessions(now);
+		if (removed > 0) {
+			// biome-ignore lint/suspicious/noConsole: ślad sprzątania w logach crona
+			console.log(`[calendar] session cleanup removed ${removed} record(s)`);
+		}
+	} catch (error) {
+		// biome-ignore lint/suspicious/noConsole: awaria higieny nie może zabrać logów crona
+		console.error("[calendar] session cleanup failed", error);
+	}
+}
+
+/**
+ * Bieg crona kalendarza + doklejka sprzątania sesji (#263). Dla bieżącej daty w
+ * strefie Europe/Warsaw przetwarza dwa koszyki: D-0 ("Dzisiaj") oraz D-7 ("Za
+ * tydzień" — dziś + 7 dni, z przełomem roku). Brak aktywnego admina → pominięcie
+ * przypomnień bez awarii (sprzątanie sesji i tak biegnie). Gdy przekazano env+ctx,
+ * po utworzeniu każdego posta odpalany jest push do rodziny w tle (waitUntil) —
+ * admin jako autor nie dostaje powiadomienia o własnym poście, a bez VAPID w env
+ * push jest pomijany.
+ *
+ * Sprzątanie biegnie zawsze (także gdy przypomnienia rzucą): błąd higieny jest
+ * logowany, ale nie przerywa joba ani nie zakrywa błędu kalendarza.
  *
  * @param now chwila UTC; wstrzykiwana dla testów (domyślnie teraz).
  * @param env powiązania Workera (VAPID itd.); bez env push jest pomijany.
@@ -81,6 +104,15 @@ export async function runCalendarJob(
 	env?: Env,
 	ctx?: ExecutionContext,
 ): Promise<void> {
+	try {
+		await runCalendarReminders(now, env, ctx);
+	} finally {
+		await cleanupExpiredSessions(now);
+	}
+}
+
+/** Praca kalendarzowa: dwa koszyki przypomnień D-0 i D-7 od aktywnego admina. */
+async function runCalendarReminders(now: Date, env?: Env, ctx?: ExecutionContext): Promise<void> {
 	const date = polandCalendarDate(now);
 	const firedFor = polandFiredFor(now);
 

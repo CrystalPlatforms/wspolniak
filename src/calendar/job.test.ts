@@ -12,6 +12,9 @@ vi.mock("@/db/calendar", () => ({
 vi.mock("@/db/posts", () => ({
 	createPost: vi.fn(),
 }));
+vi.mock("@/db/sessions", () => ({
+	deleteExpiredSessions: vi.fn(),
+}));
 vi.mock("@/core/notify", () => ({
 	notifyNewPost: vi.fn(),
 }));
@@ -22,6 +25,7 @@ import { claimReminder, findEventsByDayMonth, releaseReminder } from "@/db/calen
 import type { User } from "@/db/identity";
 import { getActiveAdmin } from "@/db/identity";
 import { createPost } from "@/db/posts";
+import { deleteExpiredSessions } from "@/db/sessions";
 import { composeOnDayText, composeWeekBeforeText } from "./job";
 
 const mockGetActiveAdmin = vi.mocked(getActiveAdmin);
@@ -30,6 +34,7 @@ const mockClaimReminder = vi.mocked(claimReminder);
 const mockReleaseReminder = vi.mocked(releaseReminder);
 const mockCreatePost = vi.mocked(createPost);
 const mockNotifyNewPost = vi.mocked(notifyNewPost);
+const mockDeleteExpiredSessions = vi.mocked(deleteExpiredSessions);
 
 const now = new Date("2026-07-14T04:00:00Z"); // 06:00 PL → dzień 14.07
 
@@ -379,5 +384,40 @@ describe("runCalendarJob — push notifications (F5)", () => {
 
 		expect(mockCreatePost).toHaveBeenCalledTimes(1);
 		expect(mockNotifyNewPost).not.toHaveBeenCalled();
+	});
+});
+
+describe("runCalendarJob — sprzątanie sesji (#263)", () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it("runs the session cleanup with the job's now on every run, also without an admin", async () => {
+		mockGetActiveAdmin.mockResolvedValue(null);
+		mockDeleteExpiredSessions.mockResolvedValue(3);
+		const consoleLog = vi.spyOn(console, "log").mockImplementation(() => {});
+		const { runCalendarJob } = await import("./job");
+
+		await expect(runCalendarJob(now)).resolves.toBeUndefined();
+
+		expect(mockDeleteExpiredSessions).toHaveBeenCalledExactlyOnceWith(now);
+		consoleLog.mockRestore();
+	});
+
+	it("a cleanup failure is logged but does not break the calendar work nor the job", async () => {
+		mockGetActiveAdmin.mockResolvedValue(admin());
+		eventsByDayMonth({ "14-7": [event()], "21-7": [] });
+		mockClaimReminder.mockResolvedValue(claimed());
+		mockCreatePost.mockResolvedValue({
+			post: { id: "p-1" },
+			images: [],
+		} as unknown as Awaited<ReturnType<typeof createPost>>);
+		mockDeleteExpiredSessions.mockRejectedValue(new Error("cleanup boom"));
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+		const { runCalendarJob } = await import("./job");
+
+		await expect(runCalendarJob(now, fakeEnv(), fakeCtx())).resolves.toBeUndefined();
+
+		expect(mockCreatePost).toHaveBeenCalledTimes(1);
+		expect(mockDeleteExpiredSessions).toHaveBeenCalledExactlyOnceWith(now);
+		consoleError.mockRestore();
 	});
 });

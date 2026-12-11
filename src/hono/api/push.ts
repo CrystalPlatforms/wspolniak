@@ -20,6 +20,8 @@ subscriptions.post("/subscribe", async (c) => {
 		endpoint,
 		p256dh: keys.p256dh,
 		auth: keys.auth,
+		/** Dowiązanie #264: subskrypcja zapamiętuje sesję żądania; re-zapis odświeża dowiązanie. */
+		sessionId: user.sessionId ?? null,
 	});
 
 	return c.json({ data: subscription }, 201);

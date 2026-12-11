@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { AppError } from "@/core/errors";
+import { notifySessionsRevoked } from "@/core/notify";
 import { listActiveSessions, revokeSession } from "@/db/sessions";
 import { createAuthedApi } from "@/hono/factory";
 import { orNotFound } from "@/hono/http";
@@ -28,6 +29,9 @@ sessionsEndpoint.delete("/:id", async (c) => {
 		throw new AppError("Bieżącej sesji nie można odwołać — użyj „Wyloguj się”.", 400);
 	}
 	const revoked = await orNotFound(revokeSession(id, user.userId, new Date()));
+	c.executionCtx.waitUntil(
+		notifySessionsRevoked(c.env, { userId: user.userId, sessionIds: [revoked.id] }),
+	);
 	return c.json({ data: { id: revoked.id } });
 });
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { notifySessionsRevoked } from "@/core/notify";
 import {
 	createMember,
 	createMemberSchema,
@@ -117,13 +118,19 @@ adminEndpoint.delete("/members/:id/sessions/:sid", async (c) => {
 	const revoked = await orNotFound(
 		revokeSession(c.req.param("sid"), c.req.param("id"), new Date()),
 	);
+	c.executionCtx.waitUntil(
+		notifySessionsRevoked(c.env, { userId: c.req.param("id"), sessionIds: [revoked.id] }),
+	);
 	return c.json({ data: { id: revoked.id } });
 });
 
 /** Odwołanie wszystkich aktywnych sesji członka jednym aktem; zwraca liczbę. Idempotentne. */
 adminEndpoint.post("/members/:id/sessions/revoke-all", async (c) => {
-	const revoked = await revokeAllActiveSessions(c.req.param("id"), new Date());
-	return c.json({ data: { revoked } });
+	const revokedIds = await revokeAllActiveSessions(c.req.param("id"), new Date());
+	c.executionCtx.waitUntil(
+		notifySessionsRevoked(c.env, { userId: c.req.param("id"), sessionIds: revokedIds }),
+	);
+	return c.json({ data: { revoked: revokedIds.length } });
 });
 
 export default adminEndpoint;

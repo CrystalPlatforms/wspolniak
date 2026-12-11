@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment node
 import { Hono } from "hono";
+import { notifySessionsRevoked } from "@/core/notify";
 import { sessions } from "@/db/sessions/table";
 import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
 import { seedRow, seedUser, setupTestDb } from "@/test/db";
@@ -22,6 +23,16 @@ vi.mock("@/db/identity/queries", () => ({
 	updateMemberName: vi.fn(),
 }));
 
+// Push o wylogowaniu leci przez c.executionCtx — Hono rzuca bez kontekstu wykonania.
+vi.mock("@/core/notify", () => ({ notifySessionsRevoked: vi.fn() }));
+
+const mockNotifySessionsRevoked = vi.mocked(notifySessionsRevoked);
+const waitUntil = vi.fn();
+const executionCtx = {
+	waitUntil,
+	passThroughOnException: () => {},
+} as unknown as ExecutionContext;
+
 const NOW = new Date("2026-12-11T12:00:00Z");
 
 function createApi() {
@@ -39,6 +50,7 @@ function adminRequest(path: string, method = "GET") {
 		{
 			SESSION_SECRET: "secret",
 		},
+		executionCtx,
 	);
 }
 
@@ -51,6 +63,7 @@ function memberRequest(path: string, method = "GET") {
 		{
 			SESSION_SECRET: "secret",
 		},
+		executionCtx,
 	);
 }
 
@@ -65,6 +78,8 @@ function seedSessionOf(userId: string, overrides: Partial<typeof sessions.$infer
 		...overrides,
 	});
 }
+
+beforeEach(() => vi.clearAllMocks());
 
 describe("GET /api/admin/members/:id/sessions", () => {
 	it("lists the member's active sessions without the current flag", async () => {
@@ -112,7 +127,7 @@ describe("GET /api/admin/members/:id/sessions", () => {
 });
 
 describe("DELETE /api/admin/members/:id/sessions/:sid", () => {
-	it("revokes the member's session as the admin", async () => {
+	it("revokes the member's session as the admin and notifies the device", async () => {
 		await seedUser({ id: "u2" });
 		const target = await seedSessionOf("u2");
 
@@ -121,6 +136,26 @@ describe("DELETE /api/admin/members/:id/sessions/:sid", () => {
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as { data: { id: string } };
 		expect(body.data.id).toBe(target.id);
+		expect(waitUntil).toHaveBeenCalledTimes(1);
+		expect(mockNotifySessionsRevoked).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+			userId: "u2",
+			sessionIds: [target.id],
+		});
+	});
+
+	it("does not notify when the revocation misses (404)", async () => {
+		await seedUser({ id: "u2" });
+		const other = await seedSessionOf("u3");
+
+		expect((await adminRequest("/api/admin/members/u2/sessions/unknown", "DELETE")).status).toBe(
+			404,
+		);
+		expect(
+			(await adminRequest(`/api/admin/members/u2/sessions/${other.id}`, "DELETE")).status,
+		).toBe(404);
+
+		expect(waitUntil).not.toHaveBeenCalled();
+		expect(mockNotifySessionsRevoked).not.toHaveBeenCalled();
 	});
 
 	it("returns 404 for a foreign or unknown session", async () => {
@@ -137,7 +172,7 @@ describe("DELETE /api/admin/members/:id/sessions/:sid", () => {
 });
 
 describe("POST /api/admin/members/:id/sessions/revoke-all", () => {
-	it("revokes all active sessions of the member and returns the count", async () => {
+	it("revokes all active sessions of the member, returns the count and notifies the devices", async () => {
 		await seedUser({ id: "u2" });
 		await seedSessionOf("u2");
 		await seedSessionOf("u2");
@@ -149,6 +184,11 @@ describe("POST /api/admin/members/:id/sessions/revoke-all", () => {
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as { data: { revoked: number } };
 		expect(body.data.revoked).toBe(2);
+		expect(waitUntil).toHaveBeenCalledTimes(1);
+		expect(mockNotifySessionsRevoked).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+			userId: "u2",
+			sessionIds: expect.any(Array),
+		});
 	});
 
 	it("is idempotent at zero and denies a member with 403", async () => {

@@ -80,6 +80,7 @@ describe("POST /api/app/push/subscribe", () => {
 			endpoint: subscription.endpoint,
 			p256dh: "key1",
 			auth: "auth1",
+			sessionId: null,
 			createdAt: new Date(),
 		};
 		mockSave.mockResolvedValue(saved);
@@ -94,7 +95,31 @@ describe("POST /api/app/push/subscribe", () => {
 			endpoint: subscription.endpoint,
 			p256dh: "key1",
 			auth: "auth1",
+			sessionId: null,
 		});
+	});
+
+	it("binds the subscription to the request's session and refreshes the binding on re-save", async () => {
+		mockSave.mockImplementation((input) =>
+			Promise.resolve({
+				id: "sub-1",
+				userId: "u1",
+				endpoint: subscription.endpoint,
+				p256dh: "key1",
+				auth: "auth1",
+				sessionId: input.sessionId ?? null,
+				createdAt: new Date(),
+			}),
+		);
+
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member", sessionId: "sess-9" });
+		await postJson("/api/app/push/subscribe", "POST", subscription);
+		expect(mockSave).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: "sess-9" }));
+
+		// Re-zapis z tej samej maszyny po ponownym logowaniu odświeża dowiązanie.
+		mockSessionUser({ userId: "u1", name: "Tomek", role: "member", sessionId: "sess-10" });
+		await postJson("/api/app/push/subscribe", "POST", subscription);
+		expect(mockSave).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: "sess-10" }));
 	});
 
 	it("returns 400 { error: 'Validation failed' } on invalid subscription data", async () => {

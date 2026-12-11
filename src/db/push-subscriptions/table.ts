@@ -7,5 +7,7 @@ export const pushSubscriptions = pgTable("push_subscriptions", {
 	endpoint: text("endpoint").notNull().unique(),
 	p256dh: text("p256dh").notNull(),
 	auth: text("auth").notNull(),
+	/** Dowiązanie do sesji (#264): zapisywane przy zapisie subskrypcji z sesji żądania; null = subskrypcja sprzed zmiany. */
+	sessionId: text("session_id"),
 	createdAt: timestamp("created_at").defaultNow().notNull(),
 });

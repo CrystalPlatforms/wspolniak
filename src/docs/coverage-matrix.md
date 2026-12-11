@@ -21,5 +21,5 @@ istnieć w registry — pilnuje tego test coverage.test.ts obok registry. -->
 | 14  | Logowanie magic linkami (+ /share z kodem dostępu)          | product/logging-in                       |
 | 16  | Admin — panel, członkowie, tryb awaryjny, YouTube           | product/for-admins                       |
 | 17  | Admin — statystyki i ranking rodziny                        | product/for-admins                       |
-| 18  | Przełączniki funkcji on/off                                 | product/for-admins                       |
 | 19  | Udostępnianie treści rodzinie (pobieranie ZIP, kod dostępu) | product/albums, product/logging-in       |
+| 20  | Sesje per urządzenie (lista, zdalne wylogowanie, wygasanie) | product/logging-in, product/for-admins   |

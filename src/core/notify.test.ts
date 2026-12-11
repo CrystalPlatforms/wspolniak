@@ -8,7 +8,7 @@ import {
 	getSubscriptionsByUserId,
 	type PushSubscription,
 } from "@/db/push-subscriptions/queries";
-import { notifyMentions, notifyNewComment, notifyNewPost } from "./notify";
+import { notifyMentions, notifyNewComment, notifyNewPost, notifySessionsRevoked } from "./notify";
 
 vi.mock("@/core/web-push", () => ({ createSendWebPushFromEnv: vi.fn() }));
 vi.mock("@/db/push-subscriptions/queries", () => ({
@@ -29,13 +29,14 @@ const NO_VAPID_ENV = {} as unknown as Env;
 
 const sendPush = vi.fn().mockResolvedValue(new Response(null, { status: 201 }));
 
-function sub(userId: string): PushSubscription {
+function sub(userId: string, sessionId: string | null = null): PushSubscription {
 	return {
 		id: `sub-${userId}`,
 		userId,
 		endpoint: `https://push.example.com/${userId}`,
 		p256dh: "k1",
 		auth: "a1",
+		sessionId,
 		createdAt: new Date("2026-01-01T00:00:00Z"),
 	};
 }
@@ -287,5 +288,82 @@ describe("delivery outcomes", () => {
 		expect(sendPush).toHaveBeenCalledTimes(2);
 		expect(mockRecordDelivery).toHaveBeenCalledTimes(2);
 		consoleError.mockRestore();
+	});
+});
+
+describe("notifySessionsRevoked", () => {
+	const TARGETED = {
+		title: "Twoje urządzenie zostało wylogowane",
+		body: "",
+		icon: "/logo192.png",
+		url: "/app",
+	};
+	const BROADCAST = {
+		title: "Jedno z Twoich urządzeń zostało wylogowane",
+		body: "",
+		icon: "/logo192.png",
+		url: "/app",
+	};
+
+	it("sends the targeted logout payload only to the subscription bound to the revoked session and removes it", async () => {
+		mockGetByUser.mockResolvedValue([sub("u1", "sess-1")]);
+
+		await notifySessionsRevoked(ENV, { userId: "u1", sessionIds: ["sess-1"] });
+
+		expect(sendPush).toHaveBeenCalledExactlyOnceWith(sub("u1", "sess-1"), TARGETED);
+		expect(mockDeleteSubscription).toHaveBeenCalledExactlyOnceWith("https://push.example.com/u1");
+	});
+
+	it("broadcasts to all of the user's subscriptions and deletes none when no revoked session had a binding", async () => {
+		mockGetByUser.mockResolvedValue([sub("u1"), sub("u1-legacy")]);
+
+		await notifySessionsRevoked(ENV, { userId: "u1", sessionIds: ["sess-9"] });
+
+		expect(sendPush).toHaveBeenCalledTimes(2);
+		expect(sendPush).toHaveBeenNthCalledWith(1, sub("u1"), BROADCAST);
+		expect(sendPush).toHaveBeenNthCalledWith(2, sub("u1-legacy"), BROADCAST);
+		expect(mockDeleteSubscription).not.toHaveBeenCalled();
+	});
+
+	it("informs subscriptions bound to other (live) sessions via the broadcast when the revoked session had no binding", async () => {
+		mockGetByUser.mockResolvedValue([sub("u1-live", "sess-live")]);
+
+		await notifySessionsRevoked(ENV, { userId: "u1", sessionIds: ["sess-9"] });
+
+		expect(sendPush).toHaveBeenCalledExactlyOnceWith(sub("u1-live", "sess-live"), BROADCAST);
+		expect(mockDeleteSubscription).not.toHaveBeenCalled();
+	});
+
+	it("handles a revoke-all: bound sessions get targeted payloads and removal, unbound ones trigger one broadcast", async () => {
+		const boundRevoked = sub("u1", "sess-1");
+		const boundAlive = sub("u1-other", "sess-3");
+		mockGetByUser.mockResolvedValue([boundRevoked, boundAlive, sub("u1-legacy")]);
+
+		await notifySessionsRevoked(ENV, { userId: "u1", sessionIds: ["sess-1", "sess-2"] });
+
+		expect(sendPush).toHaveBeenCalledTimes(3);
+		expect(sendPush).toHaveBeenNthCalledWith(1, boundRevoked, TARGETED);
+		expect(sendPush).toHaveBeenNthCalledWith(2, boundAlive, BROADCAST);
+		expect(sendPush).toHaveBeenNthCalledWith(3, sub("u1-legacy"), BROADCAST);
+		expect(mockDeleteSubscription).toHaveBeenCalledExactlyOnceWith("https://push.example.com/u1");
+	});
+
+	it("does nothing when the user has no subscriptions", async () => {
+		mockGetByUser.mockResolvedValue([]);
+
+		await notifySessionsRevoked(ENV, { userId: "u1", sessionIds: ["sess-1"] });
+
+		expect(sendPush).not.toHaveBeenCalled();
+		expect(mockDeleteSubscription).not.toHaveBeenCalled();
+	});
+
+	it("does nothing when VAPID is not configured", async () => {
+		mockCreateSender.mockReturnValue(null);
+
+		await notifySessionsRevoked(NO_VAPID_ENV, { userId: "u1", sessionIds: ["sess-1"] });
+
+		expect(mockGetByUser).not.toHaveBeenCalled();
+		expect(sendPush).not.toHaveBeenCalled();
+		expect(mockDeleteSubscription).not.toHaveBeenCalled();
 	});
 });

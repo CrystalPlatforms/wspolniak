@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment node
 import { Hono } from "hono";
+import { notifySessionsRevoked } from "@/core/notify";
 import { revokeSession } from "@/db/sessions";
 import { sessions } from "@/db/sessions/table";
 import { mockSessionUser, SESSION_COOKIE } from "@/test/api-session";
@@ -17,6 +18,16 @@ vi.mock("@/db/setup", async () => {
 vi.mock("@/db/identity/queries", () => ({
 	resolveSessionUser: vi.fn(),
 }));
+
+// Push o wylogowaniu leci przez c.executionCtx — Hono rzuca bez kontekstu wykonania.
+vi.mock("@/core/notify", () => ({ notifySessionsRevoked: vi.fn() }));
+
+const mockNotifySessionsRevoked = vi.mocked(notifySessionsRevoked);
+const waitUntil = vi.fn();
+const executionCtx = {
+	waitUntil,
+	passThroughOnException: () => {},
+} as unknown as ExecutionContext;
 
 const NOW = new Date("2026-12-11T12:00:00Z");
 
@@ -35,6 +46,7 @@ async function request(path: string, method = "GET", sessionId?: string) {
 		{
 			SESSION_SECRET: "secret",
 		},
+		executionCtx,
 	);
 }
 
@@ -49,6 +61,8 @@ function seedU1(overrides: Partial<typeof sessions.$inferInsert> = {}) {
 		...overrides,
 	});
 }
+
+beforeEach(() => vi.clearAllMocks());
 
 describe("GET /api/app/sessions", () => {
 	it("returns only the member's active sessions with the current flag and sorting", async () => {
@@ -92,6 +106,32 @@ describe("DELETE /api/app/sessions/:id", () => {
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as { data: { id: string } };
 		expect(body.data.id).toBe(target.id);
+	});
+
+	it("notifies the revoked device in the background after a successful revocation", async () => {
+		await seedUser({ id: "u1" });
+		const target = await seedU1();
+
+		await request(`/api/app/sessions/${target.id}`, "DELETE", "sess-current");
+
+		expect(waitUntil).toHaveBeenCalledTimes(1);
+		expect(mockNotifySessionsRevoked).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+			userId: "u1",
+			sessionIds: [target.id],
+		});
+	});
+
+	it("does not notify when the revocation is rejected", async () => {
+		await seedUser({ id: "u1" });
+		const current = await seedU1();
+
+		expect((await request(`/api/app/sessions/${current.id}`, "DELETE", current.id)).status).toBe(
+			400,
+		);
+		expect((await request("/api/app/sessions/unknown-id", "DELETE")).status).toBe(404);
+
+		expect(waitUntil).not.toHaveBeenCalled();
+		expect(mockNotifySessionsRevoked).not.toHaveBeenCalled();
 	});
 
 	it("returns 400 for the current session and leaves it untouched", async () => {

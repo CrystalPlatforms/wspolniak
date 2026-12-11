@@ -176,6 +176,13 @@
       "when": 1796980144877,
       "tag": "0024_tricky_vision",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797016439716,
+      "tag": "0025_awesome_the_renegades",
+      "breakpoints": true
     }
   ]
 }

@@ -4,7 +4,7 @@ import { getDb } from "@/db/setup";
 import { pushDeliveryEvents } from "./table";
 
 export type DeliveryOutcome = "success" | "gone" | "failure";
-export type DeliveryTriggerKind = "post" | "comment" | "mention";
+export type DeliveryTriggerKind = "post" | "comment" | "mention" | "session_revoked";
 
 interface DeliveryRecord {
 	endpoint: string;
