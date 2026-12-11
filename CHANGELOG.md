@@ -1,3 +1,10 @@
+# [9.4.0](https://github.com/CrystalPlatforms/wspolniak/compare/v9.3.0...v9.4.0) (2026-12-11)
+
+
+### Features
+
+* **sessions:** sessions UI in member settings and admin member dialog ([#261](https://github.com/CrystalPlatforms/wspolniak/issues/261), [#262](https://github.com/CrystalPlatforms/wspolniak/issues/262)) ([aace9df](https://github.com/CrystalPlatforms/wspolniak/commit/aace9df635c3b8487405b48de55cd93e84f74561))
+
 # [9.3.0](https://github.com/CrystalPlatforms/wspolniak/compare/v9.2.1...v9.3.0) (2026-12-11)
 
 
