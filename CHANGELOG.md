@@ -1,3 +1,10 @@
+# [9.3.0](https://github.com/CrystalPlatforms/wspolniak/compare/v9.2.1...v9.3.0) (2026-12-11)
+
+
+### Features
+
+* **sessions:** session registry, member/admin APIs and refactor follow-ups ([f94e1c6](https://github.com/CrystalPlatforms/wspolniak/commit/f94e1c693afc1506da8692f390296dcbb8f7f825)), closes [#258](https://github.com/CrystalPlatforms/wspolniak/issues/258) [#259](https://github.com/CrystalPlatforms/wspolniak/issues/259) [#260](https://github.com/CrystalPlatforms/wspolniak/issues/260) [#254](https://github.com/CrystalPlatforms/wspolniak/issues/254) [#255](https://github.com/CrystalPlatforms/wspolniak/issues/255) [#256](https://github.com/CrystalPlatforms/wspolniak/issues/256)
+
 ## [9.2.1](https://github.com/CrystalPlatforms/wspolniak/compare/v9.2.0...v9.2.1) (2026-11-29)
 
 
