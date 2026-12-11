@@ -1,3 +1,10 @@
+# [9.5.0](https://github.com/CrystalPlatforms/wspolniak/compare/v9.4.0...v9.5.0) (2026-12-11)
+
+
+### Features
+
+* **sessions:** expired-session cron cleanup, push bound to sessions with logout notification, docs ([#263](https://github.com/CrystalPlatforms/wspolniak/issues/263), [#264](https://github.com/CrystalPlatforms/wspolniak/issues/264), [#265](https://github.com/CrystalPlatforms/wspolniak/issues/265)) ([b13fbf0](https://github.com/CrystalPlatforms/wspolniak/commit/b13fbf02cc5126a4283e101e9a00d4a1b91bfcc6)), closes [#257](https://github.com/CrystalPlatforms/wspolniak/issues/257)
+
 # [9.4.0](https://github.com/CrystalPlatforms/wspolniak/compare/v9.3.0...v9.4.0) (2026-12-11)
 
 
