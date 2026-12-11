@@ -3,6 +3,20 @@
 /** Etykieta dla User-Agent pustego albo nierozpoznanego. */
 export const UNKNOWN_DEVICE_LABEL = "Nieznane urządzenie";
 
+/** Rodzaj urządzenia dla ikony na liście sesji (issues #261/#262). */
+export type DeviceKind = "phone" | "tablet" | "computer" | "unknown";
+
+/**
+ * Rodzaj z gotowej etykiety rejestru sesji („Mac · Chrome") — heurystyka po
+ * nazwie systemu. „Nieznane urządzenie" i wszystko nierozpoznane → `unknown`.
+ */
+export function deviceKindFromLabel(label: string): DeviceKind {
+	if (/iPad/i.test(label)) return "tablet";
+	if (/iPhone|Android/i.test(label)) return "phone";
+	if (/Windows|Mac|Linux/i.test(label)) return "computer";
+	return "unknown";
+}
+
 /**
  * Etykieta urządzenia „system · przeglądarka" z User-Agent — heurystyka bez zależności
  * (rejestr sesji, #258). Kolejność sprawdzeń ma znaczenie: UA Chrome'a zawiera token

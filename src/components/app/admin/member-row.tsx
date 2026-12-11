@@ -3,6 +3,7 @@
 import { IconCheck, IconCopy, IconInfoCircle, IconLink, IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import type { Member } from "@/api/admin";
+import { MemberSessionsSection } from "@/components/app/admin/member-sessions-section";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -227,6 +228,8 @@ function MemberInfoDialog({
 							)}
 						</div>
 					</section>
+
+					<MemberSessionsSection memberId={member.id} memberName={member.name} />
 				</div>
 			</DialogContent>
 		</Dialog>

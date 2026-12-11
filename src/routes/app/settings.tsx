@@ -4,6 +4,7 @@ import { IconChevronRight, IconLogout } from "@tabler/icons-react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { logout } from "@/api/auth";
+import { SessionsSection } from "@/components/app/settings/sessions-section";
 import { ThemeToggle } from "@/components/theme";
 import { Button } from "@/components/ui/button";
 import { useDocsHref } from "@/docs/use-cross-host-href";
@@ -82,6 +83,8 @@ function SettingsPage() {
 					</Button>
 				</div>
 			</section>
+
+			<SessionsSection />
 		</div>
 	);
 }
