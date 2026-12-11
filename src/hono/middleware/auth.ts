@@ -7,7 +7,11 @@ import type { AuthedEnv } from "@/hono/factory";
 /** 401 z JSON-em dla żądań bez ważnej sesji aktywnej konta. */
 export function authMiddleware() {
 	return createMiddleware<AuthedEnv>(async (c, next) => {
-		const user = await resolveSessionUser(getCookie(c, SESSION_COOKIE_NAME), c.env.SESSION_SECRET);
+		const user = await resolveSessionUser(
+			getCookie(c, SESSION_COOKIE_NAME),
+			c.env.SESSION_SECRET,
+			c.req.header("User-Agent"),
+		);
 		if (!user) {
 			return c.json({ error: "Unauthorized" }, 401);
 		}

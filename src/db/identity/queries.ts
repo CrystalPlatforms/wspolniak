@@ -2,7 +2,9 @@
 import type { InferSelectModel } from "drizzle-orm";
 import { and, asc, eq, ilike, isNull } from "drizzle-orm";
 import { firstRow, requireRow } from "@/db/rows";
+import { findActiveSession, findOrAdoptSession, touchSession } from "@/db/sessions";
 import { getDb } from "@/db/setup";
+import { deviceLabelFromUserAgent } from "@/lib/device-label";
 import { generateToken } from "./crypto";
 import { type SessionPayload, verifySessionCookie } from "./session";
 import { type Role, users } from "./table";
@@ -60,18 +62,48 @@ export async function findActiveUserById(id: string): Promise<User | null> {
 }
 
 /**
- * Sesja z tokenu cookie: null, gdy token jest nieważny albo konto już nie istnieje.
- * Imię i rola pochodzą z bazy, nie z podpisu — usunięcie członka unieważnia sesję.
+ * Sesja z tokenu cookie: null, gdy token jest nieważny, sesja odwołana/przedawniona
+ * albo konto już nie istnieje. Imię i rola pochodzą z bazy, nie z podpisu — usunięcie
+ * członka unieważnia sesję.
+ *
+ * Rejestr sesji (#258): ciasteczka z numerem sesji walidowane po rekordzie; legacy
+ * (bez numeru) adopcja po parze (userId, iat) — jeden rekord, etykieta z User-Agent
+ * żądania; odwołany rekord (nagrobek) uniemożliwia wskrzeszenie. lastActiveAt
+ * aktualizowana najwyżej raz na minutę (throttle w domenie sesji).
  */
 export async function resolveSessionUser(
 	token: string | undefined,
 	secret: string,
+	userAgent?: string | null,
 ): Promise<SessionPayload | null> {
 	if (!token) return null;
 	const payload = await verifySessionCookie(token, secret);
 	if (!payload) return null;
+	const now = new Date();
+
+	const session = payload.sessionId
+		? await findActiveSession(payload.sessionId, now)
+		: typeof payload.iat === "number"
+			? await findOrAdoptSession(
+					payload.userId,
+					new Date(payload.iat * 1000),
+					deviceLabelFromUserAgent(userAgent),
+					now,
+				)
+			: null;
+	if (!session || session.userId !== payload.userId) return null;
+
+	await touchSession(session.id, now);
+
 	const user = await findActiveUserById(payload.userId);
-	return user ? { userId: user.id, name: user.name, role: user.role } : null;
+	if (!user) return null;
+	return {
+		userId: user.id,
+		name: user.name,
+		role: user.role,
+		iat: payload.iat,
+		sessionId: session.id,
+	};
 }
 
 export async function findUserByTokenHash(tokenHash: string): Promise<User | null> {

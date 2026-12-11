@@ -20,6 +20,7 @@ describe("session cookie", () => {
 				userId: "user-1",
 				name: "Tomek",
 				role: "admin",
+				iat: expect.any(Number),
 			});
 		});
 	});

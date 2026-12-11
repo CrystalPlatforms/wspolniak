@@ -2,7 +2,10 @@
 // @vitest-environment node
 import { eq } from "drizzle-orm";
 import { UnexpectedResultError } from "@/core/errors";
-import { sha256Hex } from "@/lib/crypto";
+import { createSession, revokeSession } from "@/db/sessions";
+import { sessions } from "@/db/sessions/table";
+import { hmacSha256Base64Url, sha256Hex } from "@/lib/crypto";
+import { textToBase64Url } from "@/lib/encoding";
 import { seedUser, setupTestDb, testDb } from "@/test/db";
 import {
 	createMember,
@@ -152,6 +155,8 @@ describe("resolveSessionUser", () => {
 			userId: user.id,
 			name: "Tomek",
 			role: "admin",
+			iat: expect.any(Number),
+			sessionId: expect.any(String),
 		});
 	});
 
@@ -175,6 +180,87 @@ describe("resolveSessionUser", () => {
 
 		expect(await resolveSessionUser(undefined, SECRET)).toBeNull();
 		expect(await resolveSessionUser("not-a-jwt", SECRET)).toBeNull();
+	});
+});
+
+describe("resolveSessionUser — rejestr sesji", () => {
+	const UA =
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+
+	/** Legacy ciasteczko z jawnym iat (adopcja), podpisane testowym sekretem. */
+	async function legacyCookie(userId: string, iat: number) {
+		const header = textToBase64Url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+		const payload = textToBase64Url(
+			JSON.stringify({ userId, name: "Ktoś", role: "member", iat, exp: iat + 365 * 24 * 60 * 60 }),
+		);
+		const signingInput = `${header}.${payload}`;
+		return `${signingInput}.${await hmacSha256Base64Url(SECRET, signingInput)}`;
+	}
+
+	it("validates a sessionId cookie against the registry and touches the record", async () => {
+		const user = await seedUser();
+		const session = await createSession({ userId: user.id, deviceLabel: "Mac · Chrome" });
+		const cookie = await createSessionCookie(
+			{ id: user.id, name: user.name, role: user.role },
+			SECRET,
+			session.id,
+		);
+		const stale = new Date(Date.now() - 120_000);
+		await testDb().update(sessions).set({ lastActiveAt: stale }).where(eq(sessions.id, session.id));
+
+		const resolved = await resolveSessionUser(cookie, SECRET);
+
+		expect(resolved?.sessionId).toBe(session.id);
+		const stored = await testDb().select().from(sessions).where(eq(sessions.id, session.id));
+		expect(stored[0]?.lastActiveAt.getTime()).toBeGreaterThan(stale.getTime());
+	});
+
+	it("adopts a legacy cookie exactly once, with the device label from the request UA", async () => {
+		const user = await seedUser();
+		const iat = Math.floor(Date.now() / 1000) - 30 * 24 * 60 * 60;
+		const cookie = await legacyCookie(user.id, iat);
+
+		const resolved = await resolveSessionUser(cookie, SECRET, UA);
+
+		expect(resolved?.sessionId).toBeTypeOf("string");
+		const all = await testDb().select().from(sessions);
+		expect(all).toHaveLength(1);
+		expect(all[0]).toMatchObject({
+			userId: user.id,
+			deviceLabel: "iPhone · Safari",
+			createdAt: new Date(iat * 1000),
+		});
+	});
+
+	it("does not duplicate the adopted record on the next request", async () => {
+		const user = await seedUser();
+		const iat = Math.floor(Date.now() / 1000) - 30 * 24 * 60 * 60;
+		const cookie = await legacyCookie(user.id, iat);
+
+		await resolveSessionUser(cookie, SECRET, UA);
+		await resolveSessionUser(cookie, SECRET, UA);
+
+		const all = await testDb().select().from(sessions);
+		expect(all).toHaveLength(1);
+	});
+
+	it("a revoked record blocks resurrection for the legacy cookie", async () => {
+		const user = await seedUser();
+		const iat = Math.floor(Date.now() / 1000) - 30 * 24 * 60 * 60;
+		const loginAt = new Date(iat * 1000);
+		const session = await createSession({
+			userId: user.id,
+			deviceLabel: "Mac · Chrome",
+			createdAt: loginAt,
+			lastActiveAt: loginAt,
+		});
+		await revokeSession(session.id, user.id, new Date());
+
+		const resolved = await resolveSessionUser(await legacyCookie(user.id, iat), SECRET, UA);
+
+		expect(resolved).toBeNull();
+		const all = await testDb().select().from(sessions);
+		expect(all).toHaveLength(1);
 	});
 });
 

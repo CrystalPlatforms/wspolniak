@@ -3,10 +3,11 @@ import { IconSearch } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { motion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { searchAll, searchKeys } from "@/api/search";
+import { SearchResults } from "@/components/app/search/search-results";
+import { useSkeletonDelay } from "@/components/app/search/use-skeleton-delay";
 import { SkeletonLine } from "@/components/app/shared/post-card-skeleton";
-import { SearchResults } from "@/components/app/shell/search-results";
 import { cn } from "@/lib/utils";
 
 // Wyszukiwarka (zamiast czatu AL): ?q= w URL jako źródło prawdy — wejście
@@ -22,28 +23,8 @@ function SearchScreen() {
 	const { q } = Route.useSearch();
 	const navigate = useNavigate();
 	const [input, setInput] = useState(q ?? "");
-	// Szkielet żyje do „wyładowania" inputu (koniec animacji lotu) — nawet gdy
-	// dane już przyleciały; tylko przy pierwszym locie (wejście z lupki), kolejne
-	// wyszukiwania nie czekają. Awaryjny timeout 700 ms na wypadek wejścia wprost
-	// na /search?q=… bez animacji (layoutId nie ma skąd lecieć); odwołany tylko
-	// przy odmontowaniu, bo zmiana `q` w trakcie nie anuluje lotu, który trwa.
-	const [flightDone, setFlightDone] = useState(true);
-	const flightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-	useEffect(() => {
-		if (q !== undefined && flightTimer.current === null) {
-			setFlightDone(false);
-			flightTimer.current = setTimeout(() => {
-				flightTimer.current = null;
-				setFlightDone(true);
-			}, 700);
-		}
-	}, [q]);
-	useEffect(
-		() => () => {
-			if (flightTimer.current !== null) clearTimeout(flightTimer.current);
-		},
-		[],
-	);
+	// Szkielet: minimum SEARCH_SKELETON_DELAY_MS (#256) + klasyczne isPending.
+	const skeletonHold = useSkeletonDelay(q);
 
 	const { data, isPending } = useQuery({
 		queryKey: searchKeys.results(q),
@@ -68,17 +49,11 @@ function SearchScreen() {
 
 	return (
 		<div className="max-w-2xl px-4 py-6 pb-28 sm:pb-6">
-			<SearchHeader
-				input={input}
-				setInput={setInput}
-				submit={submit}
-				showTitle={false}
-				onFlightDone={() => setFlightDone(true)}
-			/>
-			{/* Taby i wyniki lekko odsunięte w dół od inputu. Szkielet do końca lotu
-			    inputu (onLayoutAnimationComplete) + klasyczne isPending. */}
+			<SearchHeader input={input} setInput={setInput} submit={submit} showTitle={false} />
+			{/* Taby i wyniki lekko odsunięte w dół od inputu. */}
 			<div className="mt-6">
-				{isPending || !flightDone ? (
+				{/* Szkielet: minimum SEARCH_SKELETON_DELAY_MS (#256) + klasyczne isPending. */}
+				{isPending || skeletonHold ? (
 					// Skeleton zamiast spinnera: 3 wiersze wyników (kwadrat obrazka + 2 linie).
 					<div className="flex flex-col gap-2" aria-busy="true">
 						{[0, 1, 2].map((index) => (
@@ -114,13 +89,11 @@ interface SearchHeaderProps {
 	submit: () => void;
 	/** Czysty /search pokazuje napis nad inputem; z wynikami napis znika. */
 	showTitle: boolean;
-	/** Koniec animacji lotu inputu → zwolnij szkielet (tylko widok z wynikami). */
-	onFlightDone?: () => void;
 }
 
 /** Napis „Wyszukiwarka" nad dużym inputem (tylko bez zapytania), całość
  *  wyśrodkowana; przycisk = ikona lupy tej samej wysokości co input. */
-function SearchHeader({ input, setInput, submit, showTitle, onFlightDone }: SearchHeaderProps) {
+function SearchHeader({ input, setInput, submit, showTitle }: SearchHeaderProps) {
 	return (
 		<div
 			className={cn(
@@ -132,11 +105,7 @@ function SearchHeader({ input, setInput, submit, showTitle, onFlightDone }: Sear
 			{showTitle && <h1 className="text-2xl font-bold text-foreground">Wyszukiwarka</h1>}
 			{/* layoutId: ten sam rząd inputu w obu widokach — motion animuje lot
 			    ze środka strony do lewej-góry przy pierwszym wyszukaniu. */}
-			<motion.div
-				layoutId="search-input-row"
-				onLayoutAnimationComplete={onFlightDone}
-				className="flex w-full max-w-xl items-center gap-2"
-			>
+			<motion.div layoutId="search-input-row" className="flex w-full max-w-xl items-center gap-2">
 				<div className="relative flex-1">
 					<IconSearch
 						className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-muted-foreground"

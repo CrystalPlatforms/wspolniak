@@ -288,6 +288,13 @@
       "when": 1795346346180,
       "tag": "0040_daffy_korvac",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796980144362,
+      "tag": "0041_smiling_omega_red",
+      "breakpoints": true
     }
   ]
 }

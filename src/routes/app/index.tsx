@@ -59,8 +59,8 @@ function FeedScreen() {
 			}}
 		>
 			{/* Header 1:1 jak Kalendarz/Albumy: tytuł + flex-1 + ghost ikona.
-				    Ustawienia przeniesione tu z menu (reviza usera) — po przeciwnej
-				    stronie „Witaj", na tej samej wysokości. */}
+			    Ustawienia przeniesione tu z menu (reviza usera) — po przeciwnej
+			    stronie „Witaj", na tej samej wysokości. */}
 			<div className="mb-6 flex items-center gap-2">
 				<h1 className="text-2xl font-bold text-foreground">Witaj {session.name}</h1>
 				<div className="flex-1" />
@@ -76,16 +76,19 @@ function FeedScreen() {
 					</Button>
 				</Link>
 			</div>
-			<Feed
-				posts={allPosts}
-				imageAccountHash={imageAccountHash}
-				currentUserId={session.userId}
-				currentUserRole={session.role}
-				hasNextPage={hasNextPage}
-				isFetchingNextPage={isFetchingNextPage}
-				onLoadMore={() => fetchNextPage()}
-				isPending={isPending}
-			/>
+			{/* Kafelki postów trzymają wąską kolumnę mimo pełnej szerokości strony. */}
+			<div className="max-w-2xl">
+				<Feed
+					posts={allPosts}
+					imageAccountHash={imageAccountHash}
+					currentUserId={session.userId}
+					currentUserRole={session.role}
+					hasNextPage={hasNextPage}
+					isFetchingNextPage={isFetchingNextPage}
+					onLoadMore={() => fetchNextPage()}
+					isPending={isPending}
+				/>
+			</div>
 		</PullToRefresh>
 	);
 }

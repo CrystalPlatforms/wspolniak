@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {
-	IconHome,
-	IconHomeFilled,
-	IconPhoto,
-	IconPhotoFilled,
-	IconPlus,
-} from "@tabler/icons-react";
+import { IconPlus } from "@tabler/icons-react";
 import { Link, useLocation } from "@tanstack/react-router";
 import { useBootReveal } from "@/components/app/shell/boot-splash";
 import { MobileSidebar } from "@/components/app/shell/mobile-sidebar";
+import { type NavItem, navItem } from "@/components/app/shell/nav-items";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -30,6 +25,25 @@ function NavLabel({ label }: { label: string }) {
 	);
 }
 
+/** Pozycja paska z NAV_ITEMS: ikona/etykieta/adres z jednego źródła prawdy. */
+function NavEntry({ item, active }: { item: NavItem; active: boolean }) {
+	const Icon = item.icon;
+	const IconActive = item.iconActive;
+	return (
+		<Link
+			to={item.to}
+			className={cn("flex flex-col items-center gap-1.5 rounded-md p-1.5", active && "font-bold")}
+		>
+			{active && IconActive ? (
+				<IconActive className="h-6 w-6 text-foreground" aria-hidden="true" />
+			) : (
+				<Icon className="h-6 w-6 text-foreground" aria-hidden="true" />
+			)}
+			<NavLabel label={item.label} />
+		</Link>
+	);
+}
+
 /**
  * Dolny pasek mobile (reviza #245): hamburger, Feed, Dodaj i Albumy — Albumy
  * zajęły miejsce po czacie. Aktywna pozycja ma wariant Filled (jak w sidebarze).
@@ -37,8 +51,8 @@ function NavLabel({ label }: { label: string }) {
 export function MobileNav() {
 	const { pathname } = useLocation();
 	const bootRevealed = useBootReveal();
-	const isHomeActive = pathname === "/app";
-	const isAlbumsActive = pathname.startsWith("/app/albums");
+	const isActive = (item: NavItem) =>
+		item.exact ? pathname === item.to : pathname.startsWith(item.to);
 
 	return (
 		<nav
@@ -50,20 +64,7 @@ export function MobileNav() {
 			<div className="flex items-center justify-around px-2 py-3">
 				<MobileSidebar />
 
-				<Link
-					to="/app"
-					className={cn(
-						"flex flex-col items-center gap-1.5 rounded-md p-1.5",
-						isHomeActive && "font-bold",
-					)}
-				>
-					{isHomeActive ? (
-						<IconHomeFilled className="h-6 w-6 text-foreground" aria-hidden="true" />
-					) : (
-						<IconHome className="h-6 w-6 text-foreground" aria-hidden="true" />
-					)}
-					<NavLabel label="Feed" />
-				</Link>
+				<NavEntry item={navItem("feed")} active={isActive(navItem("feed"))} />
 
 				<Link to="/app/new" className="flex flex-col items-center gap-1.5">
 					<Button size="lg" className="h-14 w-14 rounded-full px-0">
@@ -73,20 +74,7 @@ export function MobileNav() {
 					<NavLabel label="Dodaj" />
 				</Link>
 
-				<Link
-					to="/app/albums"
-					className={cn(
-						"flex flex-col items-center gap-1.5 rounded-md p-1.5",
-						isAlbumsActive && "font-bold",
-					)}
-				>
-					{isAlbumsActive ? (
-						<IconPhotoFilled className="h-6 w-6 text-foreground" aria-hidden="true" />
-					) : (
-						<IconPhoto className="h-6 w-6 text-foreground" aria-hidden="true" />
-					)}
-					<NavLabel label="Albumy" />
-				</Link>
+				<NavEntry item={navItem("albums")} active={isActive(navItem("albums"))} />
 			</div>
 		</nav>
 	);

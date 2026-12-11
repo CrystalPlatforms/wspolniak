@@ -12,7 +12,10 @@ function BibliotekaPage() {
 	return (
 		<>
 			<h1 className="mb-6 text-2xl font-bold text-foreground">Biblioteka</h1>
-			<BookmarksList currentUserId={session.userId} currentUserRole={session.role} />
+			{/* Kafelki postów trzymają wąską kolumnę mimo pełnej szerokości strony. */}
+			<div className="max-w-2xl">
+				<BookmarksList currentUserId={session.userId} currentUserRole={session.role} />
+			</div>
 		</>
 	);
 }

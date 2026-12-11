@@ -18,9 +18,10 @@ import {
 	shareCodeSchema,
 	updateMaintenance,
 } from "@/db/instance";
+import { listActiveSessions, revokeAllActiveSessions, revokeSession } from "@/db/sessions";
 import { getStatsSummary } from "@/db/stats";
 import { createAuthedApi, getOrigin } from "@/hono/factory";
-import { parseJson } from "@/hono/http";
+import { orNotFound, parseJson } from "@/hono/http";
 import { adminMiddleware } from "@/hono/middleware/admin";
 
 const adminEndpoint = createAuthedApi();
@@ -96,6 +97,33 @@ adminEndpoint.put("/maintenance", async (c) => {
 adminEndpoint.get("/stats", async (c) => {
 	const summary = await getStatsSummary(new Date());
 	return c.json({ data: summary });
+});
+
+/** Aktywne sesje członka zasilą dialog „i" — bez flagi bieżącej, sortowanie po aktywności. */
+adminEndpoint.get("/members/:id/sessions", async (c) => {
+	const rows = await listActiveSessions(c.req.param("id"), new Date());
+	return c.json({
+		data: rows.map((s) => ({
+			id: s.id,
+			deviceLabel: s.deviceLabel,
+			lastActiveAt: s.lastActiveAt.toISOString(),
+			createdAt: s.createdAt.toISOString(),
+		})),
+	});
+});
+
+/** Odwołanie pojedynczej sesji członka; cudza/nieistniejąca/już odwołana → 404. */
+adminEndpoint.delete("/members/:id/sessions/:sid", async (c) => {
+	const revoked = await orNotFound(
+		revokeSession(c.req.param("sid"), c.req.param("id"), new Date()),
+	);
+	return c.json({ data: { id: revoked.id } });
+});
+
+/** Odwołanie wszystkich aktywnych sesji członka jednym aktem; zwraca liczbę. Idempotentne. */
+adminEndpoint.post("/members/:id/sessions/revoke-all", async (c) => {
+	const revoked = await revokeAllActiveSessions(c.req.param("id"), new Date());
+	return c.json({ data: { revoked } });
 });
 
 export default adminEndpoint;

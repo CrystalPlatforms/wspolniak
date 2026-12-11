@@ -169,6 +169,13 @@
       "when": 1795346353690,
       "tag": "0023_supreme_warpath",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796980144877,
+      "tag": "0024_tricky_vision",
+      "breakpoints": true
     }
   ]
 }

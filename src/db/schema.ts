@@ -12,4 +12,5 @@ export { postReactions } from "./post-reactions/table";
 export { postImages, postPollVotes, posts } from "./posts/table";
 export { pushDeliveryEvents } from "./push-delivery-events/table";
 export { pushSubscriptions } from "./push-subscriptions/table";
+export { sessions } from "./sessions/table";
 export { videoUploadEvents } from "./video-uploads/table";

@@ -65,9 +65,11 @@ function AppLayout() {
 					{/* Wspólna obudowa stron /app: szerokość i tło stron oraz odstęp
 					    pod dolną nawigacją. Trasy z paskiem kompozytora (nowy post/album,
 					    edycja posta) potrzebują wyższego odstępu (pb-50). */}
+					{/* Szerokość strony decyduje per trasa (statystyki/albumy pełną szerokością,
+					    feed/kalendarz wąskim łukiem 2xl) — obudowa daje tylko padding i tło. */}
 					<div
 						className={cn(
-							"max-w-2xl bg-background px-4 py-6",
+							"bg-background px-4 py-6",
 							composerToolbar ? "pb-50 sm:pb-6" : "pb-28 sm:pb-6",
 						)}
 					>
